@@ -2204,6 +2204,22 @@ fn create_list_view(state: &Rc<AppState>) -> gtk::ListView {
                         }
                 }
 
+                // Gefüllter Stern = heute in "Mein Tag", leerer = nicht.
+                if let Some(btn_ref_ptr) = unsafe {
+                    list_item.data::<glib::WeakRef<gtk::Button>>("todo-myday-btn")
+                }
+                    && let Some(btn) = unsafe { btn_ref_ptr.as_ref() }.upgrade() {
+                        let in_myday = todo.myday == Some(Local::now().date_naive());
+                        let (icon, tip) = if in_myday {
+                            ("starred-symbolic", t("Remove from My Day"))
+                        } else {
+                            ("non-starred-symbolic", t("Add to My Day"))
+                        };
+                        btn.set_icon_name(icon);
+                        btn.set_tooltip_text(Some(&tip));
+                        set_a11y_label(&btn, &tip);
+                    }
+
                 if let Some(menu_ref_ptr) = unsafe {
                     list_item.data::<glib::WeakRef<gtk::MenuButton>>("todo-menu-btn")
                 }
