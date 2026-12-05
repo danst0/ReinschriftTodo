@@ -120,6 +120,13 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.2.4-dev.5" date="2026-12-05" type="development">
+      <description>
+        <ul>
+          <li>Flatpak: vendored crates updated for the OpenSSL fix</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.4-dev.4" date="2026-12-05" type="development">
       <description>
         <ul>
