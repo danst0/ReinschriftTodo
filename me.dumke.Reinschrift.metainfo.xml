@@ -120,6 +120,13 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.2.4-dev.6" date="2026-12-05" type="development">
+      <description>
+        <ul>
+          <li>Search: completed to-dos are listed at the very bottom, below open hits in project, place or note</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.4-dev.5" date="2026-12-05" type="development">
       <description>
         <ul>

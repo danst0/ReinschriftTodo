@@ -330,12 +330,13 @@ pub fn undo(ctx: &OutputContext) -> Result<()> {
 pub fn search(ctx: &OutputContext, query: &str, show_all: bool) -> Result<()> {
     let parsed = SearchQuery::parse(query);
 
-    // Title and +project/@place hits first, then hits only in tags or note
+    // Open before completed; within each, title and +project/@place hits
+    // first, then hits only in tags or note
     let mut items: Vec<_> = load_todos()?
         .into_iter()
         .filter_map(|item| parsed.matches(&item).map(|m| (m == SearchMatch::Secondary, item)))
         .collect();
-    items.sort_by_key(|(secondary, _)| *secondary);
+    items.sort_by_key(|(secondary, item)| (item.done, *secondary));
     let mut items: Vec<_> = items.into_iter().map(|(_, item)| item).collect();
 
     // Filter completed unless show_all

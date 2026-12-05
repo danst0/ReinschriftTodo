@@ -4845,32 +4845,35 @@ impl AppState {
                 }
             }
 
-            // 3. Suchergebnisse bei den abgeschlossenen Todos
-            let done_results: Vec<_> = items.iter().filter(|todo| {
-                todo.done && is_primary(todo)
+            // 3. Sekundäre Treffer: Text nur in Projekt, Ort oder Notiz
+            //    (nur offene; abgeschlossene kommen ganz unten)
+            let secondary_results: Vec<_> = items.iter().filter(|todo| {
+                !todo.done && query.matches(todo) == Some(SearchMatch::Secondary)
             }).cloned().collect();
-
-            let done_results_filtered: Vec<_> = done_results.into_iter().filter(|todo| {
-                !current_list_results.iter().any(|c| c.key.line_index == todo.key.line_index && c.key.marker == todo.key.marker)
-            }).collect();
-
-            if !done_results_filtered.is_empty() {
-                out.push(ListEntry::Header(t("Search results in completed To-dos")));
-                for item in done_results_filtered {
-                    out.push(ListEntry::Item(item));
-                }
-            }
-
-            // 4. Sekundäre Treffer: Text nur in Projekt, Ort oder Notiz
-            //    (offene zuerst, dann abgeschlossene)
-            let mut secondary_results: Vec<_> = items.iter().filter(|todo| {
-                query.matches(todo) == Some(SearchMatch::Secondary)
-            }).cloned().collect();
-            secondary_results.sort_by_key(|todo| todo.done);
 
             if !secondary_results.is_empty() {
                 out.push(ListEntry::Header(t("Also found in project, place or note")));
                 for item in secondary_results {
+                    out.push(ListEntry::Item(item));
+                }
+            }
+
+            // 4. Abgeschlossene Todos ganz unten: erst Titel-Treffer, dann
+            //    Treffer nur in Projekt, Ort oder Notiz
+            let in_current = |todo: &TodoItem| current_list_results.iter().any(|c| {
+                c.key.line_index == todo.key.line_index && c.key.marker == todo.key.marker
+            });
+            let mut done_results: Vec<_> = items.iter().filter_map(|todo| {
+                if !todo.done || in_current(todo) {
+                    return None;
+                }
+                query.matches(todo).map(|m| (m == SearchMatch::Secondary, todo.clone()))
+            }).collect();
+            done_results.sort_by_key(|(secondary, _)| *secondary);
+
+            if !done_results.is_empty() {
+                out.push(ListEntry::Header(t("Search results in completed To-dos")));
+                for (_, item) in done_results {
                     out.push(ListEntry::Item(item));
                 }
             }

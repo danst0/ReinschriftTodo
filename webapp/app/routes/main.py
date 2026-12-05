@@ -202,20 +202,21 @@ def index():
         for t in open_results:
             t['section'] = None
 
-        # 3. All completed todos (excluding those already in current_results)
-        done_results = [t.copy() for t in all_todos_dicts if t['done'] and is_primary(t)]
-        done_results = [t for t in done_results if not any(
-            c['line_index'] == t['line_index'] and c['marker'] == t['marker']
-            for c in current_results
-        )]
-        for t in done_results:
+        # 3. Secondary hits: text only in project, place or note
+        #    (open only; completed ones go to the bottom section)
+        secondary_results = [t.copy() for t in all_todos_dicts
+                             if not t['done'] and query.matches(t) == SECONDARY]
+        for t in secondary_results:
             t['section'] = None
 
-        # 4. Secondary hits: text only in project, place or note
-        #    (open first, then completed)
-        secondary_results = [t.copy() for t in all_todos_dicts if query.matches(t) == SECONDARY]
-        secondary_results.sort(key=lambda t: t['done'])
-        for t in secondary_results:
+        # 4. Completed todos at the bottom (excluding those already in
+        #    current_results): title hits first, then project/place/note hits
+        done_results = [t.copy() for t in all_todos_dicts
+                        if t['done'] and query.matches(t) is not None
+                        and not any(c['line_index'] == t['line_index'] and c['marker'] == t['marker']
+                                    for c in current_results)]
+        done_results.sort(key=lambda t: query.matches(t) == SECONDARY)
+        for t in done_results:
             t['section'] = None
 
         # 5. Semantically similar todos (Ollama embeddings, optional) —
