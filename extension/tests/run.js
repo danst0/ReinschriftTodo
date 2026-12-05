@@ -264,6 +264,13 @@ assertEq(extractTitle('Buy groceries myday:2026-06-04'),
         `- [ ] T myday:${today} ^a1`, 'rewriteMyday_replaces');
     assertEq(rewriteMyday('- [ ] T +p ^a1'),
         `- [ ] T myday:${today} +p ^a1`, 'rewriteMyday_before_fields');
+    assertEq(rewriteMyday('- [ ] +Baumarkt Leerrohr [[P/Z.md]] ^a1'),
+        `- [ ] +Baumarkt Leerrohr myday:${today} [[P/Z.md]] ^a1`,
+        'rewriteMyday_after_leading_project');
+    assertEq(extractTitle('myday:2026-12-05 +Baumarkt Leerrohr [[P/Z.md]] ^a1'),
+        'Leerrohr', 'extractTitle_skips_leading_myday');
+    assertEq(rewriteMyday('- [ ] +Baumarkt ^a1'),
+        `- [ ] +Baumarkt myday:${today} ^a1`, 'rewriteMyday_only_tags');
 }
 {
     const lines = ['- [ ] A ^a1', '---', '- [x] B ^b1'];

@@ -7,7 +7,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 
 use crate::i18n::t;
-use crate::parser::{marker_match, COMPLETION_RE, DUE_RE, MYDAY_RE};
+use crate::parser::{marker_match, strip_leading_markers, COMPLETION_RE, DUE_RE, MYDAY_RE};
 use crate::types::TodoItem;
 use crate::util::{escape_note, generate_marker, normalize_note, normalize_reference, normalize_token, FIELD_MARKERS};
 
@@ -202,6 +202,39 @@ mod tests {
     }
 
     #[test]
+    fn rewrite_myday_keeps_title_after_leading_project() {
+        let line = "- [ ] +Baumarkt Leerrohr für drinnen [[Projekte/Zendure.md]] ^abc12345";
+        let updated = rewrite_myday(line, true).expect("rewrite ok");
+        let today = Local::now().date_naive().format("%Y-%m-%d");
+        assert_eq!(
+            updated,
+            format!("- [ ] +Baumarkt Leerrohr für drinnen myday:{today} [[Projekte/Zendure.md]] ^abc12345")
+        );
+        let item = crate::parser::parse_line(&updated, 0).expect("parse ok");
+        assert_eq!(item.title, "Leerrohr für drinnen");
+        assert_eq!(item.projects, vec!["Baumarkt".to_string()]);
+    }
+
+    #[test]
+    fn rewrite_due_keeps_title_after_leading_tags() {
+        let line = "- [ ] +a @b Kaufen ^abc12345";
+        let due = chrono::NaiveDate::from_ymd_opt(2026, 6, 10)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        let updated = rewrite_due(line, due).expect("rewrite ok");
+        assert_eq!(updated, "- [ ] +a @b Kaufen due:2026-06-10T12:00 ^abc12345");
+    }
+
+    #[test]
+    fn rewrite_myday_with_only_tags_goes_before_marker() {
+        let line = "- [ ] +Baumarkt ^abc12345";
+        let updated = rewrite_myday(line, true).expect("rewrite ok");
+        let today = Local::now().date_naive().format("%Y-%m-%d");
+        assert_eq!(updated, format!("- [ ] +Baumarkt myday:{today} ^abc12345"));
+    }
+
+    #[test]
     fn rewrite_myday_is_idempotent() {
         let line = "- [ ] Task due:2026-06-10T12:00 ^abc12345";
         let once = rewrite_myday(line, true).expect("rewrite ok");
@@ -256,11 +289,28 @@ mod tests {
 }
 
 /// Insert a due segment into a line at the appropriate position.
+/// Byte offset from which field markers may be searched: the end of the
+/// checkbox and of any leading `+project` / `@context` tags. A line written as
+/// `- [ ] +Baumarkt Leerrohr kaufen` would otherwise get the new token before
+/// its tags, in front of the title, and the title would become the token.
+fn field_search_start(line: &str) -> usize {
+    let trimmed = line.trim_start();
+    let body = ["- [ ]", "- [x]", "- [X]"]
+        .iter()
+        .find_map(|prefix| trimmed.strip_prefix(prefix))
+        .unwrap_or(trimmed);
+    let title_start = line.len() - strip_leading_markers(body).len();
+    // Step back over the whitespace before the title so a field marker right
+    // after the leading tags (" ^id", " due:") still matches with its space.
+    line[..title_start].trim_end().len()
+}
+
 fn insert_due_segment(line: &str, segment: &str) -> String {
+    let start = field_search_start(line);
     let mut insert_at = line.len();
     for marker in FIELD_MARKERS {
-        if let Some(idx) = line.find(marker) {
-            insert_at = insert_at.min(idx);
+        if let Some(idx) = line[start..].find(marker) {
+            insert_at = insert_at.min(start + idx);
         }
     }
 

@@ -178,6 +178,11 @@ class TestExtractTitle:
         result = extract_title("+proj @ctx Real title")
         assert result == "Real title"
 
+    def test_extract_title_skips_leading_myday(self):
+        """A myday: token written before leading tags must not become the title."""
+        result = extract_title("myday:2026-12-05 +Baumarkt Leerrohr kaufen [[P/Z.md]] ^abc12345")
+        assert result == "Leerrohr kaufen"
+
     def test_extract_title_leading_project_with_due_and_marker(self):
         """Regression for issue #7: metadata must not leak into the title."""
         result = extract_title("+Steuererklärung erledigen due:2026-03-03T00:00 ^85rlhbg3")

@@ -120,6 +120,13 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.2.4-dev.7" date="2026-12-05" type="development">
+      <description>
+        <ul>
+          <li>Fixed: adding a to-do that starts with a +project or @place to My Day (or giving it a due date) put the token in front of the title, which then showed as "myday:…"; such lines now display their real title again</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.4-dev.6" date="2026-12-05" type="development">
       <description>
         <ul>

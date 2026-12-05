@@ -116,12 +116,17 @@ pub fn capture_token(regex: &Regex, text: &str) -> Option<String> {
 
 /// Strip leading `+project` / `@context` tokens so the title begins with real text.
 /// Quote-aware: `+"name with spaces"` is treated as a single leading token.
-fn strip_leading_markers(text: &str) -> &str {
+pub(crate) fn strip_leading_markers(text: &str) -> &str {
     let mut cleaned = text.trim_start();
     while let Some(first) = cleaned.chars().next() {
+        // `due:` / `myday:` belong after the title, but older versions could
+        // write them in front of leading tags; skip them like a tag so the
+        // real title still shows.
         let re = match first {
             '+' => &*PROJECT_RE,
             '@' => &*CONTEXT_RE,
+            'd' => &*DUE_RE,
+            'm' => &*MYDAY_RE,
             _ => break,
         };
         let Some(m) = re.find(cleaned) else { break };
@@ -225,6 +230,16 @@ mod tests {
             extract_title("+Steuererklärung erledigen due:2026-03-03T00:00 ^85rlhbg3"),
             "erledigen"
         );
+    }
+
+    #[test]
+    fn extract_title_skips_leading_myday_before_tags() {
+        assert_eq!(
+            extract_title("myday:2026-12-05 +Baumarkt Leerrohr kaufen [[P/Z.md]] ^abc12345"),
+            "Leerrohr kaufen"
+        );
+        assert_eq!(extract_title("due:2026-12-05T10:00 Leerrohr ^abc12345"), "Leerrohr");
+        assert_eq!(extract_title("dusche putzen"), "dusche putzen");
     }
 
     #[test]

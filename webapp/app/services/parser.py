@@ -131,6 +131,11 @@ def capture_all_tokens(regex: re.Pattern, text: str) -> list[str]:
 
 _LEADING_QUOTED_TOKEN = re.compile(r'^([+@])"((?:\\.|[^"])*)"(\s+|$)')
 _LEADING_PLAIN_TOKEN = re.compile(r'^([+@])[^\s]+(\s+|$)')
+# due:/myday: belong after the title, but older versions could write them in
+# front of leading tags; skip them like a tag so the real title still shows.
+_LEADING_DATE_TOKEN = re.compile(
+    r'^(?:due:\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?|myday:\d{4}-\d{2}-\d{2})(\s+|$)'
+)
 
 
 def strip_leading_markers(text: str) -> str:
@@ -146,7 +151,11 @@ def strip_leading_markers(text: str) -> str:
     """
     cleaned = text.lstrip()
     while True:
-        match = _LEADING_QUOTED_TOKEN.match(cleaned) or _LEADING_PLAIN_TOKEN.match(cleaned)
+        match = (
+            _LEADING_QUOTED_TOKEN.match(cleaned)
+            or _LEADING_PLAIN_TOKEN.match(cleaned)
+            or _LEADING_DATE_TOKEN.match(cleaned)
+        )
         if not match:
             break
         remainder = cleaned[match.end():].lstrip()

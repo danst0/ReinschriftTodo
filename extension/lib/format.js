@@ -234,6 +234,10 @@ function stripLeadingMarkers(text) {
             re = PROJECT_RE;
         else if (first === '@')
             re = CONTEXT_RE;
+        else if (first === 'd')
+            re = DUE_RE;
+        else if (first === 'm')
+            re = MYDAY_RE;
         if (!re)
             break;
         const m = re.exec(cleaned);
@@ -368,10 +372,29 @@ export function renderLine(item) {
 }
 
 /** Insert a due segment into a line at the appropriate position. */
+/**
+ * Index from which field markers may be searched: past the checkbox and any
+ * leading +project/@context tags — mirrors core/src/renderer.rs
+ * `field_search_start`.
+ */
+function fieldSearchStart(line) {
+    const trimmed = line.replace(/^\s+/, '');
+    let body = trimmed;
+    for (const prefix of ['- [ ]', '- [x]', '- [X]']) {
+        if (trimmed.startsWith(prefix)) {
+            body = trimmed.slice(prefix.length);
+            break;
+        }
+    }
+    const titleStart = line.length - stripLeadingMarkers(body).length;
+    return line.slice(0, titleStart).replace(/\s+$/, '').length;
+}
+
 function insertDueSegment(line, segment) {
+    const start = fieldSearchStart(line);
     let insertAt = line.length;
     for (const marker of FIELD_MARKERS) {
-        const idx = line.indexOf(marker);
+        const idx = line.indexOf(marker, start);
         if (idx !== -1 && idx < insertAt)
             insertAt = idx;
     }
