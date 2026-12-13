@@ -12,7 +12,8 @@ from the title removes it from the line.
 
 Alarms: the Markdown line has no field for them, so the VALARMs a device
 sends (at a time or, ``X-APPLE-PROXIMITY``, at a location) are kept by the
-caller (``caldav.json``) and handed back to :func:`item_to_vtodo` unchanged.
+caller (``caldav.json``) and handed back to :func:`item_to_vtodo` — moved
+along by :func:`alarms_for_due` if the due date changed elsewhere since.
 
 Times: due dates in the Markdown file are naive local time (the server's
 ``TZ``). ``datetime.astimezone()`` on a naive value interprets it as system
@@ -184,6 +185,56 @@ def carried_alarms(alarms: list[str]) -> list[str]:
         if alarm.get("x-apple-proximity") is not None or (
                 trigger is not None and isinstance(trigger.dt, timedelta)):
             kept.append(text)
+    return kept
+
+
+def due_key(item: TodoItem) -> str | None:
+    """The due moment as stored next to a device's alarms (None: no DUE sent)."""
+    if item.due is None or item.due_is_sometime:
+        return None
+    return item.due.isoformat()
+
+
+def alarms_for_due(alarms: list[str], set_for: str | None, due: datetime | None,
+                   known: bool = True) -> list[str]:
+    """A device's stored alarms, fitted to the task's current due date.
+
+    ``set_for`` is the due moment (:func:`due_key`) the device sent along with
+    the alarms. If the due date changed elsewhere since (app, web app), an
+    alarm at a fixed time moves by the same amount; without a due date it is
+    dropped. Location alarms and due-relative alarms always stay. iOS shows a
+    fixed-time alarm as the reminder's date, so a stale one would show the
+    old date there.
+
+    ``known=False``: alarms stored before ``set_for`` was recorded. Then a
+    fixed-time alarm stays only if it falls on the current due moment.
+    """
+    if known and set_for == (due.isoformat() if due else None):
+        return alarms
+    old_due = datetime.fromisoformat(set_for) if (known and set_for) else None
+    kept = []
+    for text in alarms:
+        try:
+            alarm = Alarm.from_ical(text)
+        except Exception:
+            continue
+        trigger = alarm.get("trigger")
+        if (alarm.get("x-apple-proximity") is not None or trigger is None
+                or not isinstance(trigger.dt, datetime)):
+            kept.append(text)
+            continue
+        if due is None:
+            continue
+        if not known:
+            if trigger.dt == _to_utc(due):
+                kept.append(text)
+            continue
+        if old_due is None:
+            continue
+        moved = trigger.dt + (_to_utc(due) - _to_utc(old_due))
+        del alarm["trigger"]
+        alarm.add("trigger", moved.astimezone(timezone.utc), parameters={"VALUE": "DATE-TIME"})
+        kept.append(alarm.to_ical().decode("utf-8"))
     return kept
 
 

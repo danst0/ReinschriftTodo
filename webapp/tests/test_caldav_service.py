@@ -3,7 +3,7 @@
 import os
 import shutil
 import tempfile
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from icalendar import Alarm, Calendar, Todo
@@ -256,6 +256,57 @@ class TestAlarms:
                  if r.item.title == "Review PR" and not r.item.done]
         assert b"X-APPLE-PROXIMITY" in nxt.ics
         assert b"20260120T080000Z" not in nxt.ics
+
+    def _due_alarm(self, utc):
+        return ("BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Reminder\r\n"
+                f"TRIGGER;VALUE=DATE-TIME:{utc}\r\nEND:VALARM\r\n")
+
+    def _move_due(self, path, marker, old, new):
+        content = _file(path).replace(f"due:{old}", f"due:{new}")
+        with open(path, "w") as f:
+            f.write(content)
+
+    def test_due_moved_elsewhere_moves_the_fixed_time_alarm(self, temp_todo_file):
+        # Set on the phone for 2026-12-12 18:00, then moved a month in the app:
+        # iOS shows the alarm as the date, so it must not stay on the old day.
+        due = datetime(2026, 12, 12, 18, 0)
+        utc = due.astimezone().astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        _put(LIST, "abc123", _ics("abc123", "Citylauf", due=due,
+                                  alarms=[self._due_alarm(utc)]))
+        self._move_due(temp_todo_file, "abc123", "2026-12-12T18:00", "2027-01-12T18:00")
+        ics = get_resource(LIST, "abc123").ics.decode()
+        new_utc = datetime(2027, 1, 12, 18, 0).astimezone().astimezone(timezone.utc)
+        assert f"TRIGGER;VALUE=DATE-TIME:{new_utc:%Y%m%dT%H%M%SZ}" in ics
+        assert utc not in ics
+
+    def test_unchanged_due_keeps_the_alarm_as_sent(self):
+        _, etag = _put(LIST, "abc123", _ics("abc123", "Buy groceries",
+                                            due=datetime(2026, 1, 20, 10, 0),
+                                            alarms=[TIME_ALARM]))
+        res = get_resource(LIST, "abc123")
+        assert "TRIGGER;VALUE=DATE-TIME:20260120T080000Z" in res.ics.decode()
+        assert res.etag == etag
+
+    def test_due_removed_elsewhere_drops_the_fixed_time_alarm(self, temp_todo_file):
+        _put(LIST, "abc123", _ics("abc123", "Buy groceries", due=datetime(2026, 1, 20, 10, 0),
+                                  alarms=[TIME_ALARM, LOCATION_ALARM]))
+        content = _file(temp_todo_file).replace(" due:2026-01-20T10:00", "")
+        with open(temp_todo_file, "w") as f:
+            f.write(content)
+        ics = get_resource(LIST, "abc123").ics.decode()
+        assert "20260120T080000Z" not in ics
+        assert "X-APPLE-PROXIMITY:ARRIVE" in ics
+
+    def test_alarm_stored_before_the_due_was_recorded(self, temp_todo_file):
+        due = datetime(2026, 12, 12, 18, 0)
+        utc = due.astimezone().astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        _put(LIST, "abc123", _ics("abc123", "Citylauf", due=due,
+                                  alarms=[self._due_alarm(utc)]))
+        with caldav_service._locked_state() as state:
+            state.pop("alarm_due")
+        assert utc in get_resource(LIST, "abc123").ics.decode()
+        self._move_due(temp_todo_file, "abc123", "2026-12-12T18:00", "2027-01-12T18:00")
+        assert "TRIGGER" not in get_resource(LIST, "abc123").ics.decode()
 
     def test_alarms_of_deleted_lines_are_forgotten(self, temp_todo_file):
         _put(LIST, "abc123", _ics("abc123", "Buy groceries", alarms=[TIME_ALARM]))

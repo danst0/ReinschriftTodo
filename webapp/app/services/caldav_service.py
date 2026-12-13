@@ -9,7 +9,9 @@ reading never writes the todo file.
 
 State lives in ``caldav.json`` next to ``CONFIG_PATH``: the UID↔marker
 mapping, the alarms a device set per marker (the line has no field for
-them, and without them iOS would drop every reminder on the next sync) and
+them, and without them iOS would drop every reminder on the next sync)
+with the due moment they were set for (``alarm_due``: a due date changed
+elsewhere moves a fixed-time alarm along, see ``alarms_for_due``) and
 gravestones for recently deleted tasks (a DELETE + PUT of the
 same task — e.g. a move to another iOS list and back — keeps the line's
 other fields across that gap).
@@ -34,8 +36,10 @@ from typing import Any
 from app.models.todo import TodoItem
 from app.services.ical_service import (
     GRAVESTONE_TTL,
+    alarms_for_due,
     alarms_of,
     carried_alarms,
+    due_key,
     is_completed,
     item_to_ics,
     log_alarms,
@@ -74,7 +78,7 @@ def _caldav_path() -> str:
 
 
 def _empty_state() -> dict[str, Any]:
-    return {"uid_to_marker": {}, "alarms": {}, "gravestones": {}}
+    return {"uid_to_marker": {}, "alarms": {}, "alarm_due": {}, "gravestones": {}}
 
 
 def _read_state() -> dict[str, Any]:
@@ -159,6 +163,28 @@ class Snapshot:
         self.uid_to_marker = uid_to_marker
         self.marker_to_uid = {m: u for u, m in uid_to_marker.items()}
         self.alarms: dict[str, list[str]] = self.state.setdefault("alarms", {})
+        #: The due moment (``due_key``) each marker's alarms were set for.
+        self.alarm_due: dict[str, str | None] = self.state.setdefault("alarm_due", {})
+
+    def alarms_of(self, item: TodoItem) -> list[str] | None:
+        """The device's alarms for this task, fitted to its current due date."""
+        stored = self.alarms.get(item.marker or "")
+        if not stored or not item.marker:
+            return stored
+        due = item.due if due_key(item) else None
+        return alarms_for_due(stored, self.alarm_due.get(item.marker), due,
+                              known=item.marker in self.alarm_due)
+
+    def remember_alarms(self, marker: str, alarms: list[str], lines: list[str]) -> None:
+        """Store a device's alarms with the due moment of the line as written."""
+        if not alarms:
+            self.alarms.pop(marker, None)
+            self.alarm_due.pop(marker, None)
+            return
+        self.alarms[marker] = alarms
+        idx = find_line_by_marker(lines, marker)
+        item = parse_line(lines[idx], idx) if idx is not None else None
+        self.alarm_due[marker] = due_key(item) if item else None
 
     def name_of(self, item: TodoItem, line: str) -> str:
         if item.marker:
@@ -178,7 +204,7 @@ class Snapshot:
         if item is None:
             return None
         name = self.name_of(item, self.lines[idx])
-        ics = item_to_ics(item, name, alarms=self.alarms.get(item.marker or ""))
+        ics = item_to_ics(item, name, alarms=self.alarms_of(item))
         return Resource(name, idx, item, LIST, ics, _etag_for_ics(ics))
 
     def resources(self, list_name: str | None = None) -> list[Resource]:
@@ -271,16 +297,13 @@ def put_item(list_name: str, name: str, ics_bytes: bytes,
             marker = _apply_put(lines, current, list_name, name, vtodo, state)
 
         alarms = alarms_of(vtodo)
-        if alarms:
-            snap.alarms[marker] = alarms
-        else:
-            snap.alarms.pop(marker, None)
+        snap.remember_alarms(marker, alarms, lines)
         # Completing a recurring task added its next occurrence: the
         # location and due-relative alarms move on to it.
         carried = carried_alarms(alarms) if current is not None else []
         for new_marker in _markers(lines) - before - {marker}:
             if carried:
-                snap.alarms[new_marker] = carried
+                snap.remember_alarms(new_marker, carried, lines)
         _forget_alarms_of_missing_lines(lines, snap)
 
         _write_lines(lines)
@@ -301,6 +324,7 @@ def _forget_alarms_of_missing_lines(lines: list[str], snap: Snapshot) -> None:
     present = _markers(lines)
     for marker in [m for m in snap.alarms if m not in present]:
         snap.alarms.pop(marker, None)
+        snap.alarm_due.pop(marker, None)
 
 
 def _insert_new(lines: list[str], list_name: str, name: str, vtodo: Any,
