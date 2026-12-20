@@ -86,7 +86,7 @@ def parse_due_input(raw_value: str | None) -> Optional[datetime]:
     return None
 
 
-def capture_token(regex: re.Pattern, text: str) -> Optional[str]:
+def capture_token(regex: re.Pattern[str], text: str) -> Optional[str]:
     """Capture the first match of a regex pattern.
 
     Args:
@@ -102,7 +102,7 @@ def capture_token(regex: re.Pattern, text: str) -> Optional[str]:
     return None
 
 
-def capture_all_tokens(regex: re.Pattern, text: str) -> list[str]:
+def capture_all_tokens(regex: re.Pattern[str], text: str) -> list[str]:
     """Capture all matches of a regex pattern.
 
     For regexes with two alternation groups (quoted / plain) like PROJECT_RE and
