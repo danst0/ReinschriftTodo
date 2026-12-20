@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import time
-from typing import Any
+from typing import Any, Callable
 
 import requests
 from requests.auth import HTTPBasicAuth
@@ -18,6 +18,29 @@ from flask import current_app
 from app.exceptions import ConflictError, StorageError
 
 logger = logging.getLogger(__name__)
+
+# OpenCloud/oCIS answer GET/HEAD with 425 Too Early while a freshly uploaded
+# file is still in postprocessing — usually well under a second after another
+# writer's PUT. Ask again after each of these delays (mirror of
+# TOO_EARLY_DELAYS in core/src/webdav.rs).
+TOO_EARLY_DELAYS = (0.5, 1.0, 2.0)
+
+
+def _request_retrying_too_early(
+    method: Callable[..., requests.Response], url: str, **kwargs: Any
+) -> requests.Response:
+    """Send a read request, repeating it while the server answers 425.
+
+    The last response is returned as it is, so a lasting 425 still raises
+    in the caller's ``raise_for_status()``.
+    """
+    response = method(url, **kwargs)
+    for delay in TOO_EARLY_DELAYS:
+        if response.status_code != 425:
+            break
+        time.sleep(delay)
+        response = method(url, **kwargs)
+    return response
 
 
 def _get_config():
@@ -150,7 +173,9 @@ def _read_content_and_fingerprint() -> tuple[str, str]:
             if config['webdav_username'] and config['webdav_password']:
                 auth = HTTPBasicAuth(config['webdav_username'], config['webdav_password'])
 
-            response = requests.get(config['webdav_url'], auth=auth, timeout=10)
+            response = _request_retrying_too_early(
+                requests.get, config['webdav_url'], auth=auth, timeout=10
+            )
             response.raise_for_status()
             return response.text, _fingerprint_from_headers(response.headers)
         except requests.RequestException as e:
@@ -290,7 +315,9 @@ def get_fingerprint() -> str:
             auth = None
             if config['webdav_username'] and config['webdav_password']:
                 auth = HTTPBasicAuth(config['webdav_username'], config['webdav_password'])
-            response = requests.head(config['webdav_url'], auth=auth, timeout=5)
+            response = _request_retrying_too_early(
+                requests.head, config['webdav_url'], auth=auth, timeout=5
+            )
             response.raise_for_status()
             return _fingerprint_from_headers(response.headers)
         except requests.RequestException as e:

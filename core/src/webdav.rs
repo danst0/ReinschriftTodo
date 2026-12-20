@@ -135,6 +135,41 @@ where
     Ok(None)
 }
 
+/// Waits before each repeat of a request the server answered with
+/// `425 Too Early`.
+///
+/// OpenCloud (and oCIS) answer a `GET`/`HEAD` with 425 while a freshly
+/// uploaded file is still in postprocessing — usually for well under a second
+/// after another writer's `PUT`. That is not an error worth showing; asking
+/// again a moment later returns the new content.
+const TOO_EARLY_DELAYS: &[std::time::Duration] = &[
+    std::time::Duration::from_millis(500),
+    std::time::Duration::from_millis(1000),
+    std::time::Duration::from_millis(2000),
+];
+
+/// Send a read request, repeating it after each of `delays` while the server
+/// answers `425 Too Early`. The last response is returned as it is, so a
+/// lasting 425 still surfaces as an error to the caller.
+fn send_retrying_too_early(
+    req: reqwest::blocking::RequestBuilder,
+    delays: &[std::time::Duration],
+) -> reqwest::Result<reqwest::blocking::Response> {
+    let mut delays = delays.iter();
+    loop {
+        // GET/HEAD carry no streamed body, so the builder can always be cloned.
+        let attempt = req.try_clone().expect("read requests have no streamed body");
+        let resp = attempt.send()?;
+        if resp.status() != reqwest::StatusCode::TOO_EARLY {
+            return Ok(resp);
+        }
+        match delays.next() {
+            Some(delay) => std::thread::sleep(*delay),
+            None => return Ok(resp),
+        }
+    }
+}
+
 /// Get fingerprint (ETag + Last-Modified) from WebDAV server.
 pub fn get_fingerprint_webdav(
     url: &str,
@@ -151,7 +186,7 @@ pub fn get_fingerprint_webdav(
         if let (Some(u), Some(p)) = (username, password) {
             req = req.basic_auth(u, Some(p));
         }
-        let resp = req.send()?;
+        let resp = send_retrying_too_early(req, TOO_EARLY_DELAYS)?;
         if !resp.status().is_success() {
             bail!("WebDAV error: {}", resp.status());
         }
@@ -213,7 +248,7 @@ pub fn read_content_with_fingerprint_webdav(
         if let (Some(u), Some(p)) = (username_ref, password_ref) {
             req = req.basic_auth(u, Some(p));
         }
-        let resp = req.send()?;
+        let resp = send_retrying_too_early(req, TOO_EARLY_DELAYS)?;
         if !resp.status().is_success() {
             if resp.status() == reqwest::StatusCode::NOT_FOUND {
                 bail!("404 Not Found");
@@ -567,6 +602,64 @@ pub fn test_webdav_connection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Serves one canned HTTP response per connection, in order, and
+    /// returns the base URL plus a counter of requests seen.
+    fn serve_statuses(
+        statuses: Vec<&'static str>,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/todo.md", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = seen.clone();
+        std::thread::spawn(move || {
+            for status in statuses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let body = "- [ ] Task";
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nETag: \"e1\"\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+        (url, seen)
+    }
+
+    #[test]
+    fn too_early_is_retried_until_the_file_is_ready() {
+        let (url, seen) = serve_statuses(vec!["425 Too Early", "425 Too Early", "200 OK"]);
+        let client = Client::new();
+        let delays = [std::time::Duration::from_millis(1); 3];
+        let resp = send_retrying_too_early(client.get(&url), &delays).unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        assert_eq!(resp.text().unwrap(), "- [ ] Task");
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn lasting_too_early_is_returned_after_the_last_retry() {
+        let (url, seen) = serve_statuses(vec!["425 Too Early"; 3]);
+        let client = Client::new();
+        let delays = [std::time::Duration::from_millis(1); 2];
+        let resp = send_retrying_too_early(client.get(&url), &delays).unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::TOO_EARLY);
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn other_errors_are_not_retried() {
+        let (url, seen) = serve_statuses(vec!["404 Not Found", "200 OK"]);
+        let client = Client::new();
+        let delays = [std::time::Duration::from_millis(1); 3];
+        let resp = send_retrying_too_early(client.get(&url), &delays).unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::NOT_FOUND);
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
 
     #[test]
     fn empty_path_counts_as_unset() {

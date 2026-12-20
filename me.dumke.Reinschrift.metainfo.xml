@@ -120,6 +120,13 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.2.4-dev.9" date="2026-12-20" type="development">
+      <description>
+        <ul>
+          <li>Fixed: with OpenCloud as WebDAV server, reloading right after another device saved could fail with "425 Too Early" while the server was still processing the upload; the read is now repeated after a short wait</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.4-dev.8" date="2026-12-13" type="development">
       <description>
         <ul>
