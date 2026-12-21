@@ -120,6 +120,13 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.2.4-dev.12" date="2026-12-21" type="development">
+      <description>
+        <ul>
+          <li>GNOME Shell extension: icon instead of a text symbol for recurring tasks, further cleanup for the GNOME extension guidelines</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.4-dev.11" date="2026-12-21" type="development">
       <description>
         <ul>

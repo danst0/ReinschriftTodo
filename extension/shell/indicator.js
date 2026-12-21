@@ -10,8 +10,8 @@ import {MyDayMenu} from './myDayMenu.js';
 /** Panel button with the number of open tasks; its menu is filled by MyDayMenu. */
 export const Indicator = GObject.registerClass(
 class Indicator extends PanelMenu.Button {
-    _init(extension) {
-        super._init(0.5, 'Reinschrift');
+    constructor(extension) {
+        super(0.5, 'Reinschrift');
 
         const box = new St.BoxLayout({style_class: 'panel-status-menu-box rs-indicator'});
         box.add_child(new St.Icon({
@@ -37,10 +37,10 @@ class Indicator extends PanelMenu.Button {
     }
 
     destroy() {
-        this._stSettings.disconnect(this._colorSchemeChangedId);
-        this._stSettings = null;
         this._myDay.destroy();
         this._myDay = null;
+        this._stSettings.disconnect(this._colorSchemeChangedId);
+        this._stSettings = null;
         super.destroy();
     }
 

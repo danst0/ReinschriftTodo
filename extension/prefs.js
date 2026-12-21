@@ -92,7 +92,7 @@ export default class ReinschriftPreferences extends ExtensionPreferences {
             file = await dialog.open(window, null);
         } catch (e) {
             if (!e.matches(Gtk.DialogError, Gtk.DialogError.DISMISSED))
-                logError(e, 'Reinschrift: choosing the to-do file failed');
+                console.error('Reinschrift: choosing the to-do file failed', e);
             return;
         }
         const path = file.get_path();

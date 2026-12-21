@@ -13,8 +13,8 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
  */
 export const InertItem = GObject.registerClass(
 class InertItem extends PopupMenu.PopupBaseMenuItem {
-    _init(styleClass) {
-        super._init({
+    constructor(styleClass) {
+        super({
             style_class: styleClass,
             activate: false,
             hover: false,
@@ -27,8 +27,8 @@ class InertItem extends PopupMenu.PopupBaseMenuItem {
 /** Today's date, the "My Day" heading and the progress. */
 export const HeaderItem = GObject.registerClass(
 class HeaderItem extends InertItem {
-    _init(done, total) {
-        super._init('rs-header');
+    constructor(done, total) {
+        super('rs-header');
 
         const column = new St.BoxLayout({
             orientation: Clutter.Orientation.VERTICAL,
@@ -100,8 +100,8 @@ class HeaderItem extends InertItem {
 /** Entry for a new task. */
 export const AddItem = GObject.registerClass(
 class AddItem extends InertItem {
-    _init(draft, {onSubmit, onChange}) {
-        super._init('rs-add');
+    constructor(draft, {onSubmit, onChange}) {
+        super('rs-add');
 
         this._entry = new St.Entry({
             style_class: 'rs-add-entry',
@@ -166,8 +166,8 @@ class AddItem extends InertItem {
 /** Expander for the completed tasks. */
 export const CompletedToggle = GObject.registerClass(
 class CompletedToggle extends PopupMenu.PopupBaseMenuItem {
-    _init(count, expanded, onToggle) {
-        super._init({style_class: 'rs-completed-toggle'});
+    constructor(count, expanded, onToggle) {
+        super({style_class: 'rs-completed-toggle'});
         this._onToggle = onToggle;
 
         this.add_child(new St.Icon({
@@ -195,8 +195,8 @@ class CompletedToggle extends PopupMenu.PopupBaseMenuItem {
 /** Centered icon and message for empty and error states. */
 export const StateItem = GObject.registerClass(
 class StateItem extends InertItem {
-    _init(iconName, title, hint = null) {
-        super._init('rs-state');
+    constructor(iconName, title, hint = null) {
+        super('rs-state');
 
         const box = new St.BoxLayout({
             orientation: Clutter.Orientation.VERTICAL,
@@ -232,8 +232,8 @@ class StateItem extends InertItem {
 /** Full-width button. */
 export const ButtonItem = GObject.registerClass(
 class ButtonItem extends PopupMenu.PopupBaseMenuItem {
-    _init(text, styleClass, onActivate) {
-        super._init({style_class: `rs-open-row ${styleClass}`});
+    constructor(text, styleClass, onActivate) {
+        super({style_class: `rs-open-row ${styleClass}`});
         this.add_child(new St.Label({
             text,
             x_expand: true,

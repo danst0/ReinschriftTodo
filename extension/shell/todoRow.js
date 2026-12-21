@@ -19,8 +19,8 @@ const CHIP_SPACING = 6;
  */
 export const TodoRow = GObject.registerClass(
 class TodoRow extends PopupMenu.PopupBaseMenuItem {
-    _init(item, {expanded, onToggle, onExpand}) {
-        super._init({style_class: 'rs-row'});
+    constructor(item, {expanded, onToggle, onExpand}) {
+        super({style_class: 'rs-row'});
         this._item = item;
         this._onToggle = onToggle;
         this._onExpand = onExpand;
@@ -72,8 +72,13 @@ class TodoRow extends PopupMenu.PopupBaseMenuItem {
             const urgency = done ? null : urgencyClass(due);
             addToken(dueLabel(due), urgency ? `rs-due ${urgency}` : 'rs-due');
         }
-        if (recurrence)
-            addToken(`↻ ${recurrence}`, 'rs-tok-rec');
+        if (recurrence) {
+            line.add_child(new St.Icon({
+                icon_name: 'media-playlist-repeat-symbolic',
+                style_class: 'rs-tok-rec-icon',
+            }));
+            addToken(recurrence, 'rs-tok-rec');
+        }
 
         if (line.get_n_children() > 0)
             this._textBox.add_child(line);
@@ -122,8 +127,8 @@ class TodoRow extends PopupMenu.PopupBaseMenuItem {
 /** Note and actions of the task opened below its row. */
 export const DetailItem = GObject.registerClass(
 class DetailItem extends InertItem {
-    _init(item, {onPostpone, onRemove}) {
-        super._init('rs-detail');
+    constructor(item, {onPostpone, onRemove}) {
+        super('rs-detail');
 
         const box = new St.BoxLayout({
             orientation: Clutter.Orientation.VERTICAL,

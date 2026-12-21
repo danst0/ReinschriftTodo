@@ -8,8 +8,8 @@ import GObject from 'gi://GObject';
  */
 export const WrapLayout = GObject.registerClass(
 class WrapLayout extends Clutter.LayoutManager {
-    _init(spacing) {
-        super._init();
+    constructor(spacing) {
+        super();
         this._spacing = spacing;
     }
 

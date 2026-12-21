@@ -322,6 +322,20 @@ webapp/
 - `share_bp`: Public share pages `/s/<token>` (view, toggle, add) — the token is the capability
 - `caldav_bp`: CalDAV protocol (PROPFIND, REPORT, GET, PUT, DELETE); Basic auth, CSRF-exempt, registered under `/caldav/` when CALDAV_ENABLED; logs every request as `CalDAV <method> <path> Depth=… -> <status>` (gunicorn has no access log)
 
+## Shell Extension: extensions.gnome.org Review
+
+Reviewed by hand; versions 2 and 3 were rejected on 2026-12-20 as AI-generated. Reviews are public: `https://extensions.gnome.org/review/76575` lists all versions. Before an upload, read the [review guidelines](https://gjs.guide/extensions/review-guidelines/review-guidelines.html) and [best practices](https://gjs.guide/extensions/review-guidelines/best-practices.html), and check what Shexli does not catch:
+
+- `destroy()` order: main loop sources, signals, children, `super.destroy()`. The class that creates a resource also cleans it up. No `_destroyed`/`_enabled` flags; cancel pending work with a `Gio.Cancellable`.
+- Remove an existing timeout/idle source directly before creating a new one.
+- No `try/catch` around code that cannot throw, no `?.` on things that always exist, no comments that narrate the code.
+- `constructor()` instead of `_init()`, `console.error()` instead of `log()`/`logError()`, no synchronous file IO.
+- `St.Icon` instead of Unicode symbols or emojis in the UI.
+- `metadata.json`: `url` is the GitHub repository; only released Shell versions.
+- The ZIP contains only what is needed: no `.po`, scripts, tests or compiled schemas (`install.sh --pack`, then `unzip -l`).
+- Shexli has no open findings (exception: EGO-M-004 for Shell 51, its maximum is hard-coded to 50 as of 2026-12).
+- The maintainer has read the code and can explain it.
+
 ## Markdown Todo Format
 
 ```markdown

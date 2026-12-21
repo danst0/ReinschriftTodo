@@ -25,7 +25,8 @@ gnome-extensions pack "$SRC" \
     --podir=po \
     --extra-source=lib \
     --extra-source=shell \
-    --extra-source=icons
+    --extra-source=icons \
+    --extra-source=../LICENSE
 echo "Built $ZIP"
 
 if [[ "${1:-}" == "--pack" ]]; then

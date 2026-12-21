@@ -284,6 +284,19 @@
     color: #5b6472;
 }
 
+/* Sits inside the token line, so it takes the tokens' color and text height. */
+.rs-tok-rec-icon {
+    icon-size: 12px;
+}
+
+.rs-dark .rs-tok-rec-icon {
+    color: #a0a8b6;
+}
+
+.rs-light .rs-tok-rec-icon {
+    color: #5b6472;
+}
+
 .rs-dark .rs-tok-project {
     color: #f0b16a;  /* --tok-project */
 }

@@ -75,11 +75,11 @@ export class MyDayMenu {
 
     destroy() {
         if (this._rebuildId) {
-            GLib.source_remove(this._rebuildId);
+            GLib.Source.remove(this._rebuildId);
             this._rebuildId = 0;
         }
         if (this._settleId) {
-            GLib.source_remove(this._settleId);
+            GLib.Source.remove(this._settleId);
             this._settleId = 0;
         }
         this._appSystem.disconnect(this._installedChangedId);
@@ -113,8 +113,10 @@ export class MyDayMenu {
 
     /** Rebuilds from an idle handler, because rows ask for it while being activated. */
     _scheduleRebuild() {
-        if (this._rebuildId || this._settleId)
+        if (this._settleId)
             return;
+        if (this._rebuildId)
+            GLib.Source.remove(this._rebuildId);
         this._rebuildId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
             this._rebuildId = 0;
             this._reload();
@@ -125,7 +127,7 @@ export class MyDayMenu {
     /** Lets a tick register visually before the row moves to "Completed". */
     _scheduleSettledRebuild() {
         if (this._settleId)
-            GLib.source_remove(this._settleId);
+            GLib.Source.remove(this._settleId);
         this._settleId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTLE_MS, () => {
             this._settleId = 0;
             this._scheduleRebuild();
@@ -147,7 +149,7 @@ export class MyDayMenu {
             } while (this._reloadQueued);
         } catch (e) {
             if (!isCancelled(e))
-                logError(e, 'Reinschrift: loading failed');
+                console.error('Reinschrift: loading failed', e);
         } finally {
             this._loading = false;
         }

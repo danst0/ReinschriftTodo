@@ -371,7 +371,7 @@ export function applyCompletionMarker(line, done) {
     const today = todayString();
     const idm = markerMatch(line);
     if (idm)
-        return line.slice(0, idm.index) + `✅ ${today} ` + line.slice(idm.index);
+        return `${line.slice(0, idm.index)}✅ ${today} ${line.slice(idm.index)}`;
     return `${line} ✅ ${today}`;
 }
 
@@ -446,8 +446,7 @@ export function nextDueDate(currentDue, rule) {
  * `weekend_date` (a week ahead when today already is Saturday).
  */
 export function nextSaturday(now) {
-    const weekday = (now.getDay() + 6) % 7; // 0=Mon … 5=Sat, 6=Sun
-    const days = weekday === 5 ? 7 : weekday === 6 ? 6 : 5 - weekday;
+    const days = 6 - now.getDay() || 7;
     return new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
 }
 
