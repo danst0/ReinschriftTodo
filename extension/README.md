@@ -4,7 +4,7 @@ Your [Reinschrift](../README.md) "My Day" in the GNOME top bar: see the tasks pl
 
 ## Install
 
-The extension is pending review on extensions.gnome.org. Until then, install it from this repository:
+The extension is not available on extensions.gnome.org. Install it from this repository:
 
 ```bash
 git clone https://github.com/danst0/ReinschriftTodo
@@ -37,5 +37,9 @@ When the app syncs via WebDAV, the extension does not talk to the server; it rea
 ```bash
 gjs -m extension/tests/run.js     # parity tests of the line format against the Rust core
 ```
+
+- `extension.js` is the entry point; `shell/indicator.js` is the panel button, `shell/myDayMenu.js` fills its menu and carries out the actions, the other files in `shell/` are widgets.
+- `lib/` has no Shell imports: `format.js` (line format), `todoFile.js` (loading, watching, writing), `paths.js` (which file to use, shared with `prefs.js`).
+- Every class disconnects and removes in `destroy()` what it set up itself.
 
 Translations live in `extension/po/` (gettext domain `reinschrift-shell`) and are compiled by `install.sh`.

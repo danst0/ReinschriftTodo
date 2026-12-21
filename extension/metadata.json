@@ -8,8 +8,8 @@
         "50",
         "51"
     ],
-    "url": "https://reinschrift.dumke.me",
-    "version-name": "1.1.8",
+    "url": "https://github.com/danst0/ReinschriftTodo",
+    "version-name": "1.2.0",
     "gettext-domain": "reinschrift-shell",
     "settings-schema": "org.gnome.shell.extensions.reinschrift"
 }

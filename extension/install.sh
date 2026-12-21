@@ -24,6 +24,7 @@ gnome-extensions pack "$SRC" \
     --out-dir="$OUT" \
     --podir=po \
     --extra-source=lib \
+    --extra-source=shell \
     --extra-source=icons
 echo "Built $ZIP"
 

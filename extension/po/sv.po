@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: reinschrift-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/danst0/ReinschriftTodo/issues\n"
-"POT-Creation-Date: 2026-09-29 16:08+0200\n"
+"POT-Creation-Date: 2026-10-22 16:05+0200\n"
 "PO-Revision-Date: 2026-09-26 22:15+0200\n"
 "Last-Translator: Daniel Dumke\n"
 "Language-Team: sv\n"
@@ -16,109 +16,6 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
-
-#: extension.js:61 extension.js:276
-msgid "Someday"
-msgstr "När som helst"
-
-#: extension.js:71
-msgid "{n} day overdue"
-msgid_plural "{n} days overdue"
-msgstr[0] "{n} dag försenad"
-msgstr[1] "{n} dagar försenad"
-
-#: extension.js:74
-msgid "Yesterday"
-msgstr "Igår"
-
-#: extension.js:76
-msgid "Today"
-msgstr "Idag"
-
-#: extension.js:78 extension.js:273
-msgid "Tomorrow"
-msgstr "Imorgon"
-
-#: extension.js:83
-#, no-javascript-format
-msgid "%b %-d"
-msgstr "%-d %b"
-
-#: extension.js:274
-msgid "Weekend"
-msgstr "Helgen"
-
-#: extension.js:275
-msgid "Next Week"
-msgstr "Nästa vecka"
-
-#: extension.js:281
-msgid "Remove from My Day"
-msgstr "Ta bort från Min dag"
-
-#: extension.js:317
-msgid "%B %-d"
-msgstr "%-d %B"
-
-#: extension.js:327
-msgid "My Day"
-msgstr "Min dag"
-
-#: extension.js:333
-msgid "{done} of {total} done"
-msgstr "{done} av {total} klara"
-
-#: extension.js:387
-msgid "Add a task"
-msgstr "Lägg till en uppgift"
-
-#: extension.js:425
-msgid "Completed"
-msgstr "Slutförda"
-
-#: extension.js:812
-msgid "Open Reinschrift"
-msgstr "Öppna Reinschrift"
-
-#: extension.js:825
-msgid "Create one in the Reinschrift app."
-msgstr "Skapa en i Reinschrift-appen."
-
-#: extension.js:827
-msgid "Expected at {path}"
-msgstr "Förväntades i {path}"
-
-#: extension.js:829
-msgid "No to-do file found"
-msgstr "Ingen uppgiftsfil hittades"
-
-#: extension.js:830
-msgid "Choose To-do File…"
-msgstr "Välj uppgiftsfil…"
-
-#: extension.js:860
-msgid "Nothing planned for today"
-msgstr "Inget planerat för idag"
-
-#: extension.js:861
-msgid "Add a task above or plan some in Reinschrift."
-msgstr "Lägg till en uppgift ovan eller planera några i Reinschrift."
-
-#: extension.js:861
-msgid "Add a task above."
-msgstr "Lägg till en uppgift ovan."
-
-#: extension.js:883
-msgid "All done for today"
-msgstr "Allt klart för idag"
-
-#: extension.js:939
-msgid "Could not read the to-do file"
-msgstr "Kunde inte läsa uppgiftsfilen"
-
-#: extension.js:958
-msgid "Could not save"
-msgstr "Kunde inte spara"
 
 #: prefs.js:19
 msgid "To-do File"
@@ -145,20 +42,129 @@ msgstr "Välj…"
 msgid "Automatic"
 msgstr "Automatiskt"
 
-#: prefs.js:62
+#. Translators: {path} is the file the Reinschrift app points to.
+#: prefs.js:61
 msgid "Automatic: {path}"
 msgstr "Automatiskt: {path}"
 
-#: prefs.js:75
+#: prefs.js:71
 msgid "Markdown Files"
 msgstr "Markdown-filer"
 
-#: prefs.js:78
+#: prefs.js:74
 msgid "All Files"
 msgstr "Alla filer"
 
-#: prefs.js:85
+#: prefs.js:81
 msgid "Choose To-do File"
 msgstr "Välj uppgiftsfil"
 
+#: shell/due.js:41 shell/todoRow.js:144
+msgid "Someday"
+msgstr "När som helst"
+
+#: shell/due.js:45
+msgid "{n} day overdue"
+msgid_plural "{n} days overdue"
+msgstr[0] "{n} dag försenad"
+msgstr[1] "{n} dagar försenad"
+
+#: shell/due.js:51
+msgid "Yesterday"
+msgstr "Igår"
+
+#: shell/due.js:53
+msgid "Today"
+msgstr "Idag"
+
+#: shell/due.js:55 shell/todoRow.js:141
+msgid "Tomorrow"
+msgstr "Imorgon"
+
+#. Translators: short due date within the next weeks, a GLib.DateTime
+#. format (like strftime); e.g. "%-d. %b" for German.
+#: shell/due.js:60
 #, no-javascript-format
+msgid "%b %-d"
+msgstr "%-d %b"
+
+#. Translators: the date next to the weekday in the menu header, a
+#. GLib.DateTime format (like strftime); e.g. "%-d. %B" for German.
+#: shell/menuItems.js:55
+#, no-javascript-format
+msgid "%B %-d"
+msgstr "%-d %B"
+
+#: shell/menuItems.js:69
+msgid "My Day"
+msgstr "Min dag"
+
+#. Translators: progress in the menu header, e.g. "4 of 13 done".
+#: shell/menuItems.js:77
+msgid "{done} of {total} done"
+msgstr "{done} av {total} klara"
+
+#: shell/menuItems.js:108
+msgid "Add a task"
+msgstr "Lägg till en uppgift"
+
+#: shell/menuItems.js:178
+msgid "Completed"
+msgstr "Slutförda"
+
+#: shell/myDayMenu.js:176
+msgid "Open Reinschrift"
+msgstr "Öppna Reinschrift"
+
+#: shell/myDayMenu.js:188
+msgid "Create one in the Reinschrift app."
+msgstr "Skapa en i Reinschrift-appen."
+
+#. Translators: {path} is where the to-do file was looked for.
+#: shell/myDayMenu.js:190
+msgid "Expected at {path}"
+msgstr "Förväntades i {path}"
+
+#: shell/myDayMenu.js:192
+msgid "No to-do file found"
+msgstr "Ingen uppgiftsfil hittades"
+
+#: shell/myDayMenu.js:193
+msgid "Choose To-do File…"
+msgstr "Välj uppgiftsfil…"
+
+#: shell/myDayMenu.js:220
+msgid "Add a task above or plan some in Reinschrift."
+msgstr "Lägg till en uppgift ovan eller planera några i Reinschrift."
+
+#: shell/myDayMenu.js:221
+msgid "Add a task above."
+msgstr "Lägg till en uppgift ovan."
+
+#: shell/myDayMenu.js:223
+msgid "Nothing planned for today"
+msgstr "Inget planerat för idag"
+
+#: shell/myDayMenu.js:233
+msgid "All done for today"
+msgstr "Allt klart för idag"
+
+#: shell/myDayMenu.js:327
+msgid "Could not read the to-do file"
+msgstr "Kunde inte läsa uppgiftsfilen"
+
+#: shell/myDayMenu.js:333
+msgid "Could not save"
+msgstr "Kunde inte spara"
+
+#: shell/todoRow.js:142
+msgid "Weekend"
+msgstr "Helgen"
+
+#: shell/todoRow.js:143
+msgid "Next Week"
+msgstr "Nästa vecka"
+
+#: shell/todoRow.js:146
+msgid "Remove from My Day"
+msgstr "Ta bort från Min dag"

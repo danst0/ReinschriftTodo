@@ -61,9 +61,11 @@ reinschrift/
 │       ├── commands.rs     # Command implementations
 │       └── output.rs       # Colored terminal output
 ├── extension/              # GNOME Shell extension (GJS, uuid reinschrift@dumke.me)
-│   ├── extension.js        # Top-bar menu: My Day, details, postpone, add
+│   ├── extension.js        # Entry point: enable/disable only
+│   ├── shell/              # Shell UI: indicator.js (panel button), myDayMenu.js (menu + actions), row/item widgets
 │   ├── prefs.js            # Preferences window (to-do file choice)
 │   ├── lib/format.js       # Line format (mirror of core parser/renderer; tests/run.js checks parity)
+│   ├── lib/todoFile.js     # Loads, watches and writes the to-do file
 │   ├── lib/paths.js        # Finds the app's file (Flatpak/native prefs, Nextcloud mirror for WebDAV)
 │   ├── po/                 # gettext domain "reinschrift-shell"
 │   └── install.sh          # Build + install (--pack: ZIP for extensions.gnome.org)

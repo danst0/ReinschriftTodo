@@ -103,6 +103,5 @@ export async function resolveDbPath(chosen, candidates, cancellable) {
 /** A path with the home directory shortened to ~. */
 export function displayPath(path) {
     const home = GLib.get_home_dir();
-    path ??= '';
     return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }

@@ -72,7 +72,7 @@ Spracheingabe (Whisper) und KI-Erkennung (Ollama) sind ab Werk aus und lassen si
 
 Zeigt deinen „Mein Tag“ in der oberen Leiste: heutige Aufgaben abhaken, Details öffnen, verschieben und neue anlegen, ohne die App zu öffnen. Unterstützt GNOME 48–51.
 
-Die Erweiterung wartet noch auf die Prüfung bei extensions.gnome.org. Bis dahin installierst du sie aus dem Repository:
+Die Erweiterung ist nicht über extensions.gnome.org verfügbar. Installiere sie aus dem Repository:
 
 ```bash
 git clone https://github.com/danst0/ReinschriftTodo

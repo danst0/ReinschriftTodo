@@ -72,7 +72,7 @@ Voice input (Whisper) and AI parsing (Ollama) are off by default and can be swit
 
 Shows your "My Day" in the top bar: tick off today's tasks, open their details, postpone them and add new ones without opening the app. Supports GNOME 48–51.
 
-The extension is pending review on extensions.gnome.org. Until then, install it from the repository:
+The extension is not available on extensions.gnome.org. Install it from the repository:
 
 ```bash
 git clone https://github.com/danst0/ReinschriftTodo

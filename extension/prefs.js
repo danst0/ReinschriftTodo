@@ -54,18 +54,14 @@ export default class ReinschriftPreferences extends ExtensionPreferences {
             // Show which file "automatic" currently means.
             const current = ++generation;
             row.subtitle = _('Automatic');
-            try {
-                const [, candidates] = await readAppPrefs(null);
-                const path = await resolveDbPath('', candidates, null);
-                if (current === generation) {
-                    // Translators: {path} is the file the Reinschrift app points to.
-                    row.subtitle = _('Automatic: {path}').replace('{path}', displayPath(path));
-                }
-            } catch (e) {
-                logError(e, 'Reinschrift: resolving the to-do file failed');
+            const [, candidates] = await readAppPrefs(null);
+            const path = await resolveDbPath('', candidates, null);
+            if (current === generation) {
+                // Translators: {path} is the file the Reinschrift app points to.
+                row.subtitle = _('Automatic: {path}').replace('{path}', displayPath(path));
             }
         };
-        settings.connect('changed::todo-file', () => update());
+        settings.connect('changed::todo-file', update);
         update();
 
         window.add(page);
@@ -95,11 +91,11 @@ export default class ReinschriftPreferences extends ExtensionPreferences {
         try {
             file = await dialog.open(window, null);
         } catch (e) {
-            if (!e.matches?.(Gtk.DialogError, Gtk.DialogError.DISMISSED))
+            if (!e.matches(Gtk.DialogError, Gtk.DialogError.DISMISSED))
                 logError(e, 'Reinschrift: choosing the to-do file failed');
             return;
         }
-        const path = file?.get_path();
+        const path = file.get_path();
         if (path)
             settings.set_string('todo-file', path);
     }
