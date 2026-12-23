@@ -1,6 +1,6 @@
 # Reinschrift GNOME Shell extension
 
-Your [Reinschrift](../README.md) "My Day" in the GNOME top bar: see the tasks planned for today, tick them off, open their details, postpone them (Tomorrow, Weekend, Next Week, Someday) or take them off My Day, and add new tasks — without opening the app. It reads and writes the same Markdown file as the app. Supports GNOME 48–51.
+Your [Reinschrift](../README.md) "My Day" in the GNOME top bar: see the tasks planned for today, tick them off, open their details, postpone them (Tomorrow, Weekend, Next Week, Someday) or take them off My Day, and add new tasks — without opening the app. The *All Tasks* tab lists every open task; the star puts one on My Day or takes it off again. It reads and writes the same Markdown file as the app. Supports GNOME 48–51.
 
 ## Install
 

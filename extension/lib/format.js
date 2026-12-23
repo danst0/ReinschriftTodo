@@ -331,16 +331,16 @@ export function rewriteMyday(line) {
 }
 
 /**
- * Line for a new todo typed as a bare title, planned for today — mirrors
- * core/src/todo.rs `title_line(title, true)`. Inline tokens in the title
- * (`+project`, `@context`) stay where the user typed them.
+ * Line for a new todo typed as a bare title, due today and with `myday` also
+ * planned for today — mirrors core/src/todo.rs `title_line`. Inline tokens in
+ * the title (`+project`, `@context`) stay where the user typed them.
  */
-export function titleLine(title, marker) {
+export function titleLine(title, marker, myday) {
     title = title.trim();
     if (title === '')
         throw new Error('Title must not be empty');
-    const line = rewriteMyday(`- [ ] ${title} due:${todayString()}T00:00`);
-    return `${line} ^${marker}`;
+    const line = `- [ ] ${title} due:${todayString()}T00:00`;
+    return `${myday ? rewriteMyday(line) : line} ^${marker}`;
 }
 
 /** Take a line off today's plan — mirrors `rewrite_myday(line, false)`. */
@@ -571,12 +571,13 @@ export function toggleInLines(lines, keys, done) {
 }
 
 /**
- * Add a todo planned for today — mirrors core/src/todo.rs `insert_line`.
+ * Add a todo, with `myday` planned for today — mirrors core/src/todo.rs
+ * `insert_line`.
  * Returns the marker of the new todo.
  */
-export function addToLines(lines, title) {
+export function addToLines(lines, title, myday) {
     const marker = uniqueMarker(lines, []);
-    insertLines(lines, [titleLine(title, marker)]);
+    insertLines(lines, [titleLine(title, marker, myday)]);
     return marker;
 }
 

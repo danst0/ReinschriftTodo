@@ -250,12 +250,14 @@ assertEq(extractTitle('Buy groceries myday:2026-06-04'),
 // ------------------------------------------------------------ adding todos
 
 {
-    assertEq(titleLine('  Buy milk +groceries  ', 'abc12345'),
+    assertEq(titleLine('  Buy milk +groceries  ', 'abc12345', true),
         `- [ ] Buy milk +groceries due:${today}T00:00 myday:${today} ^abc12345`,
         'title_line_myday');
+    assertEq(titleLine('Buy milk', 'abc12345', false),
+        `- [ ] Buy milk due:${today}T00:00 ^abc12345`, 'title_line_without_myday');
     let threw = false;
     try {
-        titleLine('   ', 'abc12345');
+        titleLine('   ', 'abc12345', true);
     } catch {
         threw = true;
     }
@@ -274,7 +276,7 @@ assertEq(extractTitle('Buy groceries myday:2026-06-04'),
 }
 {
     const lines = ['- [ ] A ^a1', '---', '- [x] B ^b1'];
-    const marker = addToLines(lines, 'New');
+    const marker = addToLines(lines, 'New', true);
     assertEq(lines.length, 4, 'addToLines_inserts');
     assertEq(lines[1], `- [ ] New due:${today}T00:00 myday:${today} ^${marker}`,
         'addToLines_before_separator');
@@ -285,8 +287,10 @@ assertEq(extractTitle('Buy groceries myday:2026-06-04'),
 }
 {
     const lines = ['- [ ] A ^a1'];
-    addToLines(lines, 'B');
-    assertEq(parseLine(lines[1], 1).title, 'B', 'addToLines_appends_without_separator');
+    addToLines(lines, 'B', false);
+    const item = parseLine(lines[1], 1);
+    assertEq(item.title, 'B', 'addToLines_appends_without_separator');
+    assertEq(item.myday, null, 'addToLines_not_my_day');
 }
 
 // ------------------------------------------------------------- postponing

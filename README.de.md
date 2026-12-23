@@ -70,7 +70,7 @@ Spracheingabe (Whisper) und KI-Erkennung (Ollama) sind ab Werk aus und lassen si
 
 ### GNOME-Shell-Erweiterung
 
-Zeigt deinen „Mein Tag“ in der oberen Leiste: heutige Aufgaben abhaken, Details öffnen, verschieben und neue anlegen, ohne die App zu öffnen. Unterstützt GNOME 48–51.
+Zeigt deinen „Mein Tag“ in der oberen Leiste: heutige Aufgaben abhaken, Details öffnen, verschieben und neue anlegen, ohne die App zu öffnen. Der Reiter *Alle Aufgaben* zeigt alle offenen Aufgaben; mit dem Stern kommen sie in „Mein Tag“. Unterstützt GNOME 48–51.
 
 Die Erweiterung ist nicht über extensions.gnome.org verfügbar. Installiere sie aus dem Repository:
 

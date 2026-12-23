@@ -24,18 +24,19 @@ class InertItem extends PopupMenu.PopupBaseMenuItem {
     }
 });
 
-/** Today's date, the "My Day" heading and the progress. */
+/** Today's date, the tabs that switch the list and the progress of "My Day". */
 export const HeaderItem = GObject.registerClass(
 class HeaderItem extends InertItem {
-    constructor(done, total) {
+    constructor(done, total, {allTasks, onSelect}) {
         super('rs-header');
+        this._tabs = [];
 
         const column = new St.BoxLayout({
             orientation: Clutter.Orientation.VERTICAL,
             x_expand: true,
         });
         column.add_child(this._createDate());
-        column.add_child(this._createHeading(done, total));
+        column.add_child(this._createTabs(done, total, allTasks, onSelect));
         if (total > 0)
             column.add_child(this._createProgressBar(done / total));
         this.add_child(column);
@@ -61,16 +62,37 @@ class HeaderItem extends InertItem {
         return row;
     }
 
-    _createHeading(done, total) {
-        const heading = new St.BoxLayout({
-            orientation: Clutter.Orientation.VERTICAL,
-            style_class: 'rs-tab',
-        });
-        heading.add_child(new St.Label({text: _('My Day'), style_class: 'rs-tab-label'}));
-        heading.add_child(new St.Widget({style_class: 'rs-tab-underline', x_expand: true}));
+    get hasFocus() {
+        return this._tabs.some(tab => tab.has_key_focus());
+    }
 
+    focus() {
+        this._activeTab.grab_key_focus();
+    }
+
+    _createTab(text, active, onClicked) {
+        const content = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
+        content.add_child(new St.Label({text, style_class: 'rs-tab-label'}));
+        content.add_child(new St.Widget({style_class: 'rs-tab-underline', x_expand: true}));
+
+        const tab = new St.Button({
+            style_class: active ? 'rs-tab rs-tab-active' : 'rs-tab',
+            can_focus: true,
+            accessible_name: text,
+            child: content,
+        });
+        tab.connect('clicked', onClicked);
+        this._tabs.push(tab);
+        if (active)
+            this._activeTab = tab;
+        return tab;
+    }
+
+    _createTabs(done, total, allTasks, onSelect) {
         const row = new St.BoxLayout({style_class: 'rs-header-tabs', x_expand: true});
-        row.add_child(heading);
+        row.add_child(this._createTab(_('My Day'), !allTasks, () => onSelect(false)));
+        // Translators: tab next to "My Day" that lists every open task; keep it short.
+        row.add_child(this._createTab(_('All Tasks'), allTasks, () => onSelect(true)));
         row.add_child(new St.Widget({x_expand: true}));
         if (total > 0) {
             // Translators: progress in the menu header, e.g. "4 of 13 done".

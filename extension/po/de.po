@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: reinschrift-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/danst0/ReinschriftTodo/issues\n"
-"POT-Creation-Date: 2026-10-22 16:05+0200\n"
+"POT-Creation-Date: 2026-12-21 19:16+0100\n"
 "PO-Revision-Date: 2026-09-26 22:15+0200\n"
 "Last-Translator: Daniel Dumke\n"
 "Language-Team: de\n"
@@ -61,7 +61,7 @@ msgstr "Alle Dateien"
 msgid "Choose To-do File"
 msgstr "Aufgabendatei wählen"
 
-#: shell/due.js:41 shell/todoRow.js:144
+#: shell/due.js:41 shell/todoRow.js:171
 msgid "Someday"
 msgstr "Irgendwann"
 
@@ -79,7 +79,7 @@ msgstr "Gestern"
 msgid "Today"
 msgstr "Heute"
 
-#: shell/due.js:55 shell/todoRow.js:141
+#: shell/due.js:55 shell/todoRow.js:168
 msgid "Tomorrow"
 msgstr "Morgen"
 
@@ -92,81 +92,90 @@ msgstr "%-d. %b"
 
 #. Translators: the date next to the weekday in the menu header, a
 #. GLib.DateTime format (like strftime); e.g. "%-d. %B" for German.
-#: shell/menuItems.js:55
+#: shell/menuItems.js:56
 #, no-javascript-format
 msgid "%B %-d"
 msgstr "%-d. %B"
 
-#: shell/menuItems.js:69
+#: shell/menuItems.js:93
 msgid "My Day"
 msgstr "Mein Tag"
 
+#. Translators: tab next to "My Day" that lists every open task; keep it short.
+#: shell/menuItems.js:95
+msgid "All Tasks"
+msgstr "Alle Aufgaben"
+
 #. Translators: progress in the menu header, e.g. "4 of 13 done".
-#: shell/menuItems.js:77
+#: shell/menuItems.js:99
 msgid "{done} of {total} done"
 msgstr "{done} von {total} erledigt"
 
-#: shell/menuItems.js:108
+#: shell/menuItems.js:130
 msgid "Add a task"
 msgstr "Aufgabe hinzufügen"
 
-#: shell/menuItems.js:178
+#: shell/menuItems.js:200
 msgid "Completed"
 msgstr "Erledigt"
 
-#: shell/myDayMenu.js:176
+#: shell/myDayMenu.js:206
 msgid "Open Reinschrift"
 msgstr "Reinschrift öffnen"
 
-#: shell/myDayMenu.js:188
+#: shell/myDayMenu.js:218
 msgid "Create one in the Reinschrift app."
 msgstr "Lege eine in der Reinschrift-App an."
 
 #. Translators: {path} is where the to-do file was looked for.
-#: shell/myDayMenu.js:190
+#: shell/myDayMenu.js:220
 msgid "Expected at {path}"
 msgstr "Erwartet unter {path}"
 
-#: shell/myDayMenu.js:192
+#: shell/myDayMenu.js:222
 msgid "No to-do file found"
 msgstr "Keine Aufgabendatei gefunden"
 
-#: shell/myDayMenu.js:193
+#: shell/myDayMenu.js:223
 msgid "Choose To-do File…"
 msgstr "Aufgabendatei wählen …"
 
-#: shell/myDayMenu.js:220
-msgid "Add a task above or plan some in Reinschrift."
-msgstr "Füge oben eine Aufgabe hinzu oder plane welche in Reinschrift."
+#: shell/myDayMenu.js:267
+msgid "No open tasks"
+msgstr "Keine offenen Aufgaben"
 
-#: shell/myDayMenu.js:221
-msgid "Add a task above."
-msgstr "Füge oben eine Aufgabe hinzu."
-
-#: shell/myDayMenu.js:223
+#: shell/myDayMenu.js:299
 msgid "Nothing planned for today"
 msgstr "Für heute ist nichts geplant"
 
-#: shell/myDayMenu.js:233
+#: shell/myDayMenu.js:300
+msgid "Add a task above or pick some from all tasks."
+msgstr "Füge oben eine Aufgabe hinzu oder wähle welche aus allen Aufgaben."
+
+#: shell/myDayMenu.js:310
 msgid "All done for today"
 msgstr "Alles erledigt für heute"
 
-#: shell/myDayMenu.js:327
+#: shell/myDayMenu.js:422
 msgid "Could not read the to-do file"
 msgstr "Aufgabendatei konnte nicht gelesen werden"
 
-#: shell/myDayMenu.js:333
+#: shell/myDayMenu.js:428
 msgid "Could not save"
 msgstr "Speichern fehlgeschlagen"
 
-#: shell/todoRow.js:142
+#: shell/todoRow.js:166
+msgid "Add to My Day"
+msgstr "Zu Mein Tag hinzufügen"
+
+#: shell/todoRow.js:169
 msgid "Weekend"
 msgstr "Wochenende"
 
-#: shell/todoRow.js:143
+#: shell/todoRow.js:170
 msgid "Next Week"
 msgstr "Nächste Woche"
 
-#: shell/todoRow.js:146
+#: shell/todoRow.js:174
 msgid "Remove from My Day"
 msgstr "Aus Mein Tag entfernen"

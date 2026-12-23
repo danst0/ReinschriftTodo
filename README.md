@@ -70,7 +70,7 @@ Voice input (Whisper) and AI parsing (Ollama) are off by default and can be swit
 
 ### GNOME Shell extension
 
-Shows your "My Day" in the top bar: tick off today's tasks, open their details, postpone them and add new ones without opening the app. Supports GNOME 48–51.
+Shows your "My Day" in the top bar: tick off today's tasks, open their details, postpone them and add new ones without opening the app. The *All Tasks* tab lists every open task, so you can add them to My Day with the star. Supports GNOME 48–51.
 
 The extension is not available on extensions.gnome.org. Install it from the repository:
 

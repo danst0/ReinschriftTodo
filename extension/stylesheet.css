@@ -60,9 +60,9 @@
     color: #5b6472;
 }
 
-/* "My Day" as the active tab of the view bar, the count at its right. */
+/* The view tabs, the active one in underlined ink, the count at their right. */
 .rs-header-tabs {
-    spacing: 8px;
+    spacing: 14px;
     margin-top: 6px;
 }
 
@@ -75,11 +75,31 @@
     height: 2px;
 }
 
-.rs-dark .rs-tab-underline {
+.rs-dark .rs-tab {
+    color: #7c8594;  /* --ink-3 */
+}
+
+.rs-light .rs-tab {
+    color: #7d8591;
+}
+
+.rs-dark .rs-tab:hover,
+.rs-dark .rs-tab:focus,
+.rs-dark .rs-tab-active {
+    color: #e7eaf0;  /* --ink */
+}
+
+.rs-light .rs-tab:hover,
+.rs-light .rs-tab:focus,
+.rs-light .rs-tab-active {
+    color: #1b2230;
+}
+
+.rs-dark .rs-tab-active .rs-tab-underline {
     background-color: #e7eaf0;  /* --ink */
 }
 
-.rs-light .rs-tab-underline {
+.rs-light .rs-tab-active .rs-tab-underline {
     background-color: #1b2230;
 }
 
@@ -501,6 +521,30 @@
 
 .rs-light .rs-check {
     color: #f5f7f8;
+}
+
+/* -------------------------------------------------------------------- star */
+
+/* The app's My Day star, filled when the task is planned for today. */
+.rs-star {
+    icon-size: 16px;
+    padding: 6px;
+}
+
+.rs-dark .rs-star {
+    color: #7c8594;  /* --ink-3 */
+}
+
+.rs-light .rs-star {
+    color: #7d8591;
+}
+
+.rs-dark .rs-star-planned {
+    color: #8aa8ff;  /* --accent */
+}
+
+.rs-light .rs-star-planned {
+    color: #2f5bd3;
 }
 
 /* --------------------------------------------------------- completed group */

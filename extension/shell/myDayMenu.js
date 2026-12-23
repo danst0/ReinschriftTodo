@@ -17,6 +17,9 @@ const APP_ID = 'me.dumke.Reinschrift.desktop';
 /** How long a freshly ticked row stays in place before the list re-sorts. */
 const SETTLE_MS = 450;
 
+/** Rows added at a time to the list of all tasks; hundreds at once stall the shell. */
+const BATCH_SIZE = 40;
+
 /** Sorts after any project, place or date. */
 const SORT_LAST = '\uffff';
 
@@ -37,7 +40,7 @@ function sortKey(item, mode) {
     return item.due ? Format.formatDue(item.due) : SORT_LAST;
 }
 
-/** Fills the panel menu with today's tasks and carries out its actions. */
+/** Fills the panel menu with today's or all open tasks and carries out its actions. */
 export class MyDayMenu {
     constructor(menu, extension, onCountChanged) {
         this._menu = menu;
@@ -46,10 +49,14 @@ export class MyDayMenu {
 
         this._rebuildId = 0;
         this._settleId = 0;
+        this._appendId = 0;
         this._loading = false;
         this._reloadQueued = false;
 
+        this._allTasks = false;
+        this._rowLimit = BATCH_SIZE;
         this._scroll = null;
+        this._header = null;
         this._addItem = null;
         this._draft = '';
         this._adding = false;
@@ -82,6 +89,10 @@ export class MyDayMenu {
             GLib.Source.remove(this._settleId);
             this._settleId = 0;
         }
+        if (this._appendId) {
+            GLib.Source.remove(this._appendId);
+            this._appendId = 0;
+        }
         this._appSystem.disconnect(this._installedChangedId);
         this._menu.disconnect(this._openStateChangedId);
         this._menu.disconnect(this._activeChangedId);
@@ -89,15 +100,19 @@ export class MyDayMenu {
         this._file = null;
         this._appSystem = null;
         this._scroll = null;
+        this._header = null;
         this._addItem = null;
         this._menu = null;
         this._extension = null;
     }
 
     _onOpenStateChanged(open) {
-        // Start collapsed again next time.
-        const collapse = !open && (this._showCompleted || this._expanded !== null);
+        // Start with My Day, collapsed, again next time.
+        const collapse = !open &&
+            (this._allTasks || this._showCompleted || this._expanded !== null);
         if (collapse) {
+            this._allTasks = false;
+            this._rowLimit = BATCH_SIZE;
             this._showCompleted = false;
             this._expanded = null;
         }
@@ -157,7 +172,12 @@ export class MyDayMenu {
 
     _render() {
         const scrollPosition = this._scroll ? this._scroll.vadjustment.value : 0;
+        const headerFocused = this._header !== null && this._header.hasFocus;
         const entryFocused = this._addItem !== null && this._addItem.hasFocus;
+        if (this._appendId) {
+            GLib.Source.remove(this._appendId);
+            this._appendId = 0;
+        }
         this._menu.removeAll();
         this._scroll = null;
         this._addItem = null;
@@ -166,13 +186,21 @@ export class MyDayMenu {
         if (items) {
             const planned = items.filter(isMyDay);
             this._onCountChanged(planned.filter(item => !item.done).length);
-            this._renderMyDay(planned, entryFocused);
+            this._addHeader(planned);
+            this._addEntry(entryFocused);
+            if (this._allTasks)
+                this._renderAllTasks(items.filter(item => !item.done));
+            else
+                this._renderMyDay(planned);
+            this._focusExpanded = false;
         } else {
             this._onCountChanged(0);
-            this._menu.addMenuItem(new HeaderItem(0, 0));
+            this._addHeader([]);
             if (items === null)
                 this._renderMissingFile();
         }
+        if (headerFocused && this._menu.isOpen)
+            this._header.focus();
 
         if (this._app) {
             this._menu.addMenuItem(new ButtonItem(_('Open Reinschrift'), 'rs-btn-primary', () => {
@@ -198,15 +226,16 @@ export class MyDayMenu {
         }));
     }
 
-    _renderMyDay(planned, focusEntry) {
-        const mode = this._file.sortMode;
-        planned.sort((a, b) =>
-            sortKey(a, mode).localeCompare(sortKey(b, mode)) ||
-            a.key.lineIndex - b.key.lineIndex);
-        const open = planned.filter(item => !item.done);
-        const completed = planned.filter(item => item.done);
+    _addHeader(planned) {
+        const done = planned.filter(item => item.done).length;
+        this._header = new HeaderItem(done, planned.length, {
+            allTasks: this._allTasks,
+            onSelect: allTasks => this._selectTab(allTasks),
+        });
+        this._menu.addMenuItem(this._header);
+    }
 
-        this._menu.addMenuItem(new HeaderItem(completed.length, planned.length));
+    _addEntry(focus) {
         this._addItem = new AddItem(this._draft, {
             onSubmit: text => this._add(text),
             onChange: text => {
@@ -214,22 +243,68 @@ export class MyDayMenu {
             },
         });
         this._menu.addMenuItem(this._addItem);
-        if (focusEntry && this._menu.isOpen)
+        if (focus && this._menu.isOpen)
             this._addItem.focus();
+    }
 
-        if (planned.length === 0) {
-            const hint = this._app
-                ? _('Add a task above or plan some in Reinschrift.')
-                : _('Add a task above.');
-            this._menu.addMenuItem(new StateItem(
-                'weather-clear-symbolic', _('Nothing planned for today'), hint));
-            return;
-        }
-
+    _addScrollSection() {
         const section = new ScrollSection();
         this._menu.addMenuItem(section);
         section.mount(this._menu.box);
         this._scroll = section.scroll;
+        return section;
+    }
+
+    _sort(items) {
+        const mode = this._file.sortMode;
+        items.sort((a, b) =>
+            sortKey(a, mode).localeCompare(sortKey(b, mode)) ||
+            a.key.lineIndex - b.key.lineIndex);
+    }
+
+    _renderAllTasks(open) {
+        if (open.length === 0) {
+            this._menu.addMenuItem(new StateItem('object-select-symbolic', _('No open tasks')));
+            return;
+        }
+        this._sort(open);
+        const section = this._addScrollSection();
+        open.slice(0, this._rowLimit).forEach(item => this._addRow(section, item));
+
+        const adjustment = section.scroll.vadjustment;
+        adjustment.connect('notify::value', () => {
+            const below = adjustment.upper - adjustment.value - adjustment.page_size;
+            if (below < adjustment.page_size && this._rowLimit < open.length)
+                this._scheduleAppend(section, open);
+        });
+    }
+
+    /** Adds the next rows from an idle handler, outside of the scroll view's allocation. */
+    _scheduleAppend(section, items) {
+        if (this._appendId)
+            return;
+        this._appendId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._appendId = 0;
+            const start = this._rowLimit;
+            this._rowLimit += BATCH_SIZE;
+            items.slice(start, this._rowLimit).forEach(item => this._addRow(section, item));
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _renderMyDay(planned) {
+        if (planned.length === 0) {
+            this._menu.addMenuItem(new StateItem(
+                'weather-clear-symbolic',
+                _('Nothing planned for today'),
+                _('Add a task above or pick some from all tasks.')));
+            return;
+        }
+
+        this._sort(planned);
+        const open = planned.filter(item => !item.done);
+        const completed = planned.filter(item => item.done);
+        const section = this._addScrollSection();
 
         if (open.length === 0)
             section.addMenuItem(new StateItem('object-select-symbolic', _('All done for today')));
@@ -243,23 +318,28 @@ export class MyDayMenu {
             if (this._showCompleted)
                 completed.forEach(item => this._addRow(section, item));
         }
-        this._focusExpanded = false;
     }
 
     _addRow(section, item) {
         const expanded = rowId(item) === this._expanded;
+        const planned = isMyDay(item);
+        const onPlan = () => this._editTask(
+            item, planned ? Format.removeMyday : Format.rewriteMyday);
         const row = new TodoRow(item, {
             expanded,
+            planned,
             onToggle: () => this._toggle(item),
             onExpand: fromKeyboard => this._expand(item, fromKeyboard),
+            onPlan: this._allTasks ? onPlan : null,
         });
         section.addMenuItem(row);
         if (!expanded)
             return;
 
         section.addMenuItem(new DetailItem(item, {
+            planned,
             onPostpone: target => this._postpone(item, target),
-            onRemove: () => this._editTask(item, Format.removeMyday),
+            onPlan,
         }));
         if (this._focusExpanded && this._menu.isOpen)
             row.grab_key_focus();
@@ -277,6 +357,18 @@ export class MyDayMenu {
     /** The installed Reinschrift app, or null. */
     get _app() {
         return this._appSystem.lookup_app(APP_ID);
+    }
+
+    /** Switches between today's plan and all open tasks. */
+    _selectTab(allTasks) {
+        if (allTasks === this._allTasks)
+            return;
+        this._allTasks = allTasks;
+        this._rowLimit = BATCH_SIZE;
+        this._expanded = null;
+        if (this._scroll)
+            this._scroll.vadjustment.value = 0;
+        this._scheduleRebuild();
     }
 
     /** Opens or closes the details below a task; one at a time. */
@@ -310,7 +402,8 @@ export class MyDayMenu {
         if (title === '' || this._adding)
             return;
         this._adding = true;
-        const saved = await this._modifyFile(lines => Format.addToLines(lines, title));
+        const myday = !this._allTasks;
+        const saved = await this._modifyFile(lines => Format.addToLines(lines, title, myday));
         this._adding = false;
         if (!saved)
             return;

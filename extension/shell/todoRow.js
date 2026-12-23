@@ -14,16 +14,19 @@ import {WrapLayout} from './wrapLayout.js';
 const CHIP_SPACING = 6;
 
 /**
- * One task. The checkbox (and the margin left of the text) ticks it off,
- * anywhere else opens its details; from the keyboard Space and Enter.
+ * One task. The checkbox (and the margin left of the text) ticks it off, the
+ * star right of the text (only with `onPlan`) puts it on or off My Day,
+ * anywhere else opens its details. From the keyboard Space ticks and Enter
+ * opens the details, which offer My Day as well.
  */
 export const TodoRow = GObject.registerClass(
 class TodoRow extends PopupMenu.PopupBaseMenuItem {
-    constructor(item, {expanded, onToggle, onExpand}) {
+    constructor(item, {expanded, planned, onToggle, onExpand, onPlan = null}) {
         super({style_class: 'rs-row'});
         this._item = item;
         this._onToggle = onToggle;
         this._onExpand = onExpand;
+        this._onPlan = onPlan;
         if (expanded)
             this.add_style_class_name('rs-row-expanded');
 
@@ -56,6 +59,14 @@ class TodoRow extends PopupMenu.PopupBaseMenuItem {
         this._textBox.add_child(this._titleBox);
         this._addTokens();
         this.add_child(this._textBox);
+
+        if (onPlan) {
+            this.add_child(new St.Icon({
+                icon_name: planned ? 'starred-symbolic' : 'non-starred-symbolic',
+                style_class: planned ? 'rs-star rs-star-planned' : 'rs-star',
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+        }
 
         this._setDone(item.done);
     }
@@ -112,6 +123,8 @@ class TodoRow extends PopupMenu.PopupBaseMenuItem {
         if (ticked) {
             this._setDone(!this._item.done);
             this._onToggle();
+        } else if (this._onPlan && !fromKeyboard && this._isRightOfText(event)) {
+            this._onPlan();
         } else {
             this._onExpand(fromKeyboard);
         }
@@ -122,12 +135,19 @@ class TodoRow extends PopupMenu.PopupBaseMenuItem {
         const [textLeft] = this._textBox.get_transformed_position();
         return x < textLeft;
     }
+
+    _isRightOfText(event) {
+        const [x] = event.get_coords();
+        const [textLeft] = this._textBox.get_transformed_position();
+        const [textWidth] = this._textBox.get_transformed_size();
+        return x >= textLeft + textWidth;
+    }
 });
 
 /** Note and actions of the task opened below its row. */
 export const DetailItem = GObject.registerClass(
 class DetailItem extends InertItem {
-    constructor(item, {onPostpone, onRemove}) {
+    constructor(item, {planned, onPostpone, onPlan}) {
         super('rs-detail');
 
         const box = new St.BoxLayout({
@@ -142,13 +162,16 @@ class DetailItem extends InertItem {
             layout_manager: new WrapLayout(CHIP_SPACING),
             x_expand: true,
         });
+        if (!planned)
+            this._addAction(_('Add to My Day'), onPlan);
         if (!item.done) {
             this._addAction(_('Tomorrow'), () => onPostpone('tomorrow'));
             this._addAction(_('Weekend'), () => onPostpone('weekend'));
             this._addAction(_('Next Week'), () => onPostpone('nextweek'));
             this._addAction(_('Someday'), () => onPostpone('someday'));
         }
-        this._addAction(_('Remove from My Day'), onRemove, 'rs-chip rs-chip-quiet');
+        if (planned)
+            this._addAction(_('Remove from My Day'), onPlan, 'rs-chip rs-chip-quiet');
         box.add_child(this._actions);
 
         this.add_child(box);
