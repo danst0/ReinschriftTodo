@@ -120,6 +120,13 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.2.4-dev.18" date="2026-12-27" type="development">
+      <description>
+        <ul>
+          <li>Internal: the Flathub publishing script now updates the commit along with the tag</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.4-dev.17" date="2026-12-27" type="development">
       <description>
         <ul>

@@ -60,7 +60,17 @@ fi
 
 # Step 4: Update manifest
 echo "[5/7] Updating manifest..."
-sed -i "s/tag: v[0-9.]*$/tag: $TAG/" "$MANIFEST"
+# The commit behind the tag, not the SHA of the annotated tag object
+COMMIT=$(git -C "$MAIN_REPO" rev-parse "$TAG^{commit}")
+# Flathub's linter requires tag and commit together: drop the old commit line, write both
+sed -i -E \
+    -e '/^ *commit: [0-9a-f]{40}$/d' \
+    -e "s/^( *)tag: v[0-9.]+$/\1tag: $TAG\n\1commit: $COMMIT/" \
+    "$MANIFEST"
+if ! grep -A1 "tag: $TAG$" "$MANIFEST" | grep -q "commit: $COMMIT$"; then
+    echo "Error: could not set tag and commit in $MANIFEST."
+    exit 1
+fi
 
 # Step 5: Regenerate cargo sources
 echo "[6/7] Regenerating cargo sources..."

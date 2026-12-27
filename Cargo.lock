@@ -1817,7 +1817,7 @@ checksum = "7a2d987857b319362043e95f5353c0535c1f58eec5336fdfcf626430af7def58"
 
 [[package]]
 name = "reinschrift-cli"
-version = "1.2.4-dev.17"
+version = "1.2.4-dev.18"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1830,7 +1830,7 @@ dependencies = [
 
 [[package]]
 name = "reinschrift-core"
-version = "1.2.4-dev.17"
+version = "1.2.4-dev.18"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1844,7 +1844,7 @@ dependencies = [
 
 [[package]]
 name = "reinschrift-gui"
-version = "1.2.4-dev.17"
+version = "1.2.4-dev.18"
 dependencies = [
  "anyhow",
  "chrono",
