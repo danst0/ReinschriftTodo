@@ -914,12 +914,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "hound"
-version = "3.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62adaabb884c94955b19907d60019f4e145d091c75345379e70d1ee696f7854f"
-
-[[package]]
 name = "http"
 version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1839,7 +1833,7 @@ checksum = "7a2d987857b319362043e95f5353c0535c1f58eec5336fdfcf626430af7def58"
 
 [[package]]
 name = "reinschrift-cli"
-version = "1.2.4-dev.14"
+version = "1.2.4-dev.15"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1854,7 +1848,7 @@ dependencies = [
 
 [[package]]
 name = "reinschrift-core"
-version = "1.2.4-dev.14"
+version = "1.2.4-dev.15"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1870,7 +1864,7 @@ dependencies = [
 
 [[package]]
 name = "reinschrift-gui"
-version = "1.2.4-dev.14"
+version = "1.2.4-dev.15"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1878,7 +1872,6 @@ dependencies = [
  "gio",
  "glib",
  "gtk4",
- "hound",
  "libadwaita",
  "reinschrift-core",
  "reqwest",

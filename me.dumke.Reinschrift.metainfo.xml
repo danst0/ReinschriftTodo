@@ -120,6 +120,13 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.2.4-dev.15" date="2026-12-27" type="development">
+      <description>
+        <ul>
+          <li>Internal: removed an unused dependency</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.4-dev.14" date="2026-12-27" type="development">
       <description>
         <ul>
