@@ -17,9 +17,6 @@ BASE_DATE = date(2026, 9, 29)
 WINDOW = (900, 600)
 SCALE = 2.0
 WAYLAND_DISPLAY = "shots-0"
-# Day and month names follow the locale, not --language
-LOCALES = {"de": "de_DE", "en": "en_US", "es": "es_ES",
-           "fr": "fr_FR", "ja": "ja_JP", "sv": "sv_SE"}
 
 
 def call(bus, name, path, method, args=None):
@@ -73,7 +70,7 @@ def capture(bus, lang, work, out_dir):
     app = subprocess.Popen(
         ["target/debug/reinschrift_todo", "--database", str(database), "--language", lang],
         env={**os.environ, "WAYLAND_DISPLAY": WAYLAND_DISPLAY, "GDK_BACKEND": "wayland",
-             "GTK_A11Y": "none", "LC_ALL": f"{LOCALES[lang]}.UTF-8"},
+             "GTK_A11Y": "none"},
     )
     try:
         wait_for("the window", lambda: shell_eval(bus, "global.get_window_actors().length"))
