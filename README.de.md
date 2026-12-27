@@ -146,7 +146,7 @@ Die Web-App kann deine Aufgaben an die Erinnerungen-App des iPhones ausliefern. 
 
 ### Aus den Quellen bauen
 
-Voraussetzungen: Rust-Toolchain, GTK4- und libadwaita-Entwicklungsbibliotheken (`libgtk-4-dev`, `libadwaita-1-dev` o. ä.), `cmake` und `clang` (für die Whisper-Spracheingabe), `gettext` (`msgfmt`, für die Übersetzungen).
+Voraussetzungen: Rust-Toolchain, GTK4- und libadwaita-Entwicklungsbibliotheken (libadwaita ab 1.7) (`libgtk-4-dev`, `libadwaita-1-dev` o. ä.), `cmake` und `clang` (für die Whisper-Spracheingabe), `gettext` (`msgfmt`, für die Übersetzungen).
 
 ```bash
 cargo build --workspace --release

@@ -35,21 +35,9 @@ msgstr "Lokale Datei"
 msgid "WebDAV"
 msgstr "WebDAV"
 
-#. ehemaliger JSON-Schlüssel: reload
-msgid "Reload (Ctrl+R)"
-msgstr "Neu laden (Ctrl+R)"
-
 #. ehemaliger JSON-Schlüssel: sort_by
 msgid "Sort by:"
 msgstr "Sortieren nach:"
-
-#. ehemaliger JSON-Schlüssel: topics
-msgid "+ Topics"
-msgstr "+ Themen"
-
-#. ehemaliger JSON-Schlüssel: locations
-msgid "@ Locations"
-msgstr "@ Orte"
 
 #. ehemaliger JSON-Schlüssel: date
 msgid "Date"
@@ -110,10 +98,6 @@ msgstr "KI-Timeout (Sekunden)"
 #. ehemaliger JSON-Schlüssel: ai_timeout_desc
 msgid "Cancel AI parsing after this time."
 msgstr "Bricht die KI-Analyse nach dieser Zeit ab."
-
-#. ehemaliger JSON-Schlüssel: new_todo_placeholder
-msgid "New To-do…"
-msgstr "Neues To-do…"
 
 #. ehemaliger JSON-Schlüssel: add
 msgid "Add"
@@ -367,17 +351,9 @@ msgstr "Löschen"
 msgid "Delete this entry?"
 msgstr "Eintrag löschen?"
 
-#. ehemaliger JSON-Schlüssel: delete_confirmation_desc
-msgid "This cannot be undone."
-msgstr "Dies kann nicht rückgängig gemacht werden."
-
 #. ehemaliger JSON-Schlüssel: save
 msgid "Save"
 msgstr "Speichern"
-
-#. ehemaliger JSON-Schlüssel: invalid_date_error
-msgid "Invalid date. Expected YYYY-MM-DD"
-msgstr "Ungültiges Datum. Erwartet YYYY-MM-DD"
 
 #. ehemaliger JSON-Schlüssel: save_task_error
 msgid "Could not save task: {}"
@@ -410,10 +386,6 @@ msgstr "Änderungen aus Datei übernommen"
 #. ehemaliger JSON-Schlüssel: update_failed
 msgid "Update failed: {}"
 msgstr "Aktualisierung fehlgeschlagen: {}"
-
-#. ehemaliger JSON-Schlüssel: due_label, task_due
-msgid "Due: {}"
-msgstr "Fällig: {}"
 
 #. ehemaliger JSON-Schlüssel: init_adw_error
 msgid "Could not initialize libadwaita"
@@ -779,10 +751,6 @@ msgstr "Letzte Aktion rückgängig"
 msgid "{} task(s) overdue"
 msgstr "{} Aufgabe(n) überfällig"
 
-#. ehemaliger JSON-Schlüssel: select_mode
-msgid "Select"
-msgstr "Auswählen"
-
 #. ehemaliger JSON-Schlüssel: selected_count
 msgid "{} selected"
 msgstr "{} ausgewählt"
@@ -908,12 +876,6 @@ msgstr "{} Änderungen aus der letzten Sitzung werden gespeichert"
 msgid "{} changes from the last session could not be restored"
 msgstr "{} Änderungen aus der letzten Sitzung konnten nicht wiederhergestellt werden"
 
-msgid "Filter"
-msgstr "Filter"
-
-msgid "Filter ({})"
-msgstr "Filter ({})"
-
 msgid "Any time"
 msgstr "Beliebig"
 
@@ -967,3 +929,83 @@ msgstr "Melde ein Problem oder schlage eine Idee vor – auf GitHub oder per E-M
 
 msgid "Report a problem or suggest an idea – on GitHub or by email:"
 msgstr "Melde ein Problem oder schlage eine Idee vor – auf GitHub oder per E-Mail:"
+
+msgid "All"
+msgstr "Alle"
+
+msgid "View"
+msgstr "Ansicht"
+
+msgid "New task (Ctrl+N)"
+msgstr "Neue Aufgabe (Strg+N)"
+
+msgid "Search (Ctrl+F)"
+msgstr "Suchen (Strg+F)"
+
+msgid "New task, e.g. Buy milk +Shopping @Supermarket"
+msgstr "Neue Aufgabe, z. B. Milch kaufen +Einkaufen @Supermarkt"
+
+msgid "Sort and filter"
+msgstr "Sortieren und filtern"
+
+msgid "Topic"
+msgstr "Thema"
+
+msgid "Location"
+msgstr "Ort"
+
+msgid "Select tasks"
+msgstr "Aufgaben auswählen"
+
+msgid "Yesterday"
+msgstr "Gestern"
+
+msgid "This week"
+msgstr "Diese Woche"
+
+msgid "Later"
+msgstr "Später"
+
+msgid "Planned for today"
+msgstr "Für heute geplant"
+
+msgid "No results"
+msgstr "Keine Treffer"
+
+msgid "Try a different search term."
+msgstr "Versuche es mit einem anderen Suchbegriff."
+
+msgid "No tasks yet"
+msgstr "Noch keine Aufgaben"
+
+msgid "Press Ctrl+N to add your first task."
+msgstr "Mit Strg+N legst du deine erste Aufgabe an."
+
+msgid "All done"
+msgstr "Alles erledigt"
+
+msgid "There are no open tasks."
+msgstr "Es gibt keine offenen Aufgaben."
+
+msgid "Choose date"
+msgstr "Datum wählen"
+
+msgid "Remove due date"
+msgstr "Fälligkeit entfernen"
+
+msgid "Expected: YYYY-MM-DD or YYYY-MM-DD HH:MM"
+msgstr "Erwartet: JJJJ-MM-TT oder JJJJ-MM-TT HH:MM"
+
+#. strftime format of g_date_time_format()
+msgctxt "date format"
+msgid "%a, %b %-d"
+msgstr "%a, %-d. %b"
+
+#. strftime format of g_date_time_format()
+msgctxt "date format"
+msgid "%a, %b %-d, %Y"
+msgstr "%a, %-d. %b %Y"
+
+#. ehemaliger JSON-Schlüssel: due_label, task_due
+msgid "Due: {}"
+msgstr "Fällig: {}"

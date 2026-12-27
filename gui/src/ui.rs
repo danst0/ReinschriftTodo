@@ -26,6 +26,7 @@ use tokio::runtime::Runtime;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use crate::due_view::{self, Horizon};
 use reinschrift_core::embeddings;
 use reinschrift_core::feedback;
 use reinschrift_core::parser::parse_line;
@@ -43,10 +44,29 @@ enum VoiceMsg {
 #[derive(Clone)]
 #[derive(PartialEq)]
 enum ListEntry {
-    Header(String),
+    Header(ListHeader),
     Item(TodoItem),
     /// Kandidat im "Mein Tag"-Planungs-Picker (noch nicht für heute geplant).
     PickerItem(TodoItem),
+}
+
+#[derive(Clone, PartialEq)]
+struct ListHeader {
+    label: String,
+    /// Zahl der Aufgaben darunter; `None` bei Hinweisen ohne eigene Zeilen.
+    count: Option<usize>,
+    /// Untergliederung innerhalb eines Abschnitts (Planungs-Picker).
+    sub: bool,
+}
+
+impl ListEntry {
+    fn section(label: String, count: usize) -> Self {
+        ListEntry::Header(ListHeader { label, count: Some(count), sub: false })
+    }
+
+    fn hint(label: String) -> Self {
+        ListEntry::Header(ListHeader { label, count: None, sub: false })
+    }
 }
 
 /// Was `AppState::apply_entries` am Store getan hat.
@@ -74,6 +94,11 @@ struct RowContext {
     selected: HashSet<String>,
     compact: bool,
     myday: bool,
+    /// Gruppierung der Liste; das gruppierende Projekt bzw. der Ort steht in
+    /// der Überschrift und entfällt in der Zeile. `None` in der Suche.
+    grouped_by: Option<SortMode>,
+    /// Relative Fälligkeiten („Morgen") gelten nur für diesen Tag.
+    today: NaiveDate,
 }
 
 /// Ein Auftrag der Hintergrund-Schreibwarteschlange (siehe `AppState::submit`).
@@ -290,6 +315,7 @@ fn schedule_poll(state: Rc<AppState>, interval: u32) {
                     if changed {
                         state.warm_semantic_index();
                     }
+                    state.refresh_after_midnight();
                     10
                 }
                 Err(e) => {
@@ -772,11 +798,47 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
         }
         .selected-row {
             background-color: alpha(@accent_bg_color, 0.15);
-            border-radius: 6px;
+            border-radius: 9px;
         }
         .compact-touch {
             min-width: 44px;
             min-height: 44px;
+        }
+        listview.todo-list {
+            background: none;
+            padding: 0 6px 24px 6px;
+        }
+        listview.todo-list > row {
+            border-radius: 9px;
+            padding: 0;
+        }
+        .note-field textview, .note-field text {
+            background: none;
+        }
+        .pill-small {
+            border-radius: 99px;
+            min-height: 24px;
+            padding: 3px 12px;
+            font-weight: normal;
+        }
+        .task-title.done {
+            text-decoration: line-through;
+        }
+        .row-actions {
+            transition: opacity 120ms ease-out;
+            padding-left: 32px;
+            background: linear-gradient(to right, alpha(@window_bg_color, 0), @window_bg_color 32px);
+        }
+        .compact headerbar toggle-group toggle {
+            padding-left: 6px;
+            padding-right: 6px;
+        }
+        .row-star:not(.accent), .row-menu {
+            opacity: 0.55;
+        }
+        .row-star:hover, .row-star:focus-visible,
+        .row-menu:hover, .row-menu:focus-within {
+            opacity: 1;
         }",
     );
     gtk::style_context_add_provider_for_display(
@@ -812,19 +874,23 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
         .title(t("Reinschrift"))
         .default_width(start_width)
         .default_height(start_height)
+        .width_request(340)
+        .height_request(300)
         .build();
     if saved_prefs.window_maximized || small_screen {
         window.maximize();
     }
 
-    // Titel darf schrumpfen: auf schmalen Fenstern (Issue #12) würde ein
-    // nicht kürzbarer Titel die Kopfzeile über die Fensterbreite drücken.
-    let title_label = gtk::Label::builder()
-        .label(t("Reinschrift"))
-        .ellipsize(pango::EllipsizeMode::End)
-        .build();
+    // Die beiden Ansichten stehen an der Stelle des Titels.
+    let view_toggle = adw::ToggleGroup::new();
+    for (name, label) in [("all", t("All")), ("myday", t("My Day"))] {
+        view_toggle.add(adw::Toggle::builder().name(name).label(label).build());
+    }
+    view_toggle.set_active_name(Some(if saved_prefs.myday_view { "myday" } else { "all" }));
+    view_toggle.set_valign(gtk::Align::Center);
+    set_a11y_label(&view_toggle, &t("View"));
     let header = adw::HeaderBar::builder()
-        .title_widget(&title_label)
+        .title_widget(&view_toggle)
         .build();
 
     let search_entry = gtk::SearchEntry::builder()
@@ -832,21 +898,26 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
         .hexpand(true)
         .margin_start(12)
         .margin_end(12)
-        .margin_top(6)
         .margin_bottom(6)
         .build();
 
     let search_revealer = gtk::Revealer::builder()
-        .child(&search_entry)
+        .child(&clamped(&search_entry))
         .transition_type(gtk::RevealerTransitionType::SlideDown)
         .build();
 
     // Hauptmenü (Hamburger): Einstellungen und Tastenkürzel-Fenster;
     // primary=true öffnet es zusätzlich per F10.
     let menu_model = gio::Menu::new();
-    menu_model.append(Some(&t("Settings")), Some("app.open-settings"));
-    menu_model.append(Some(&t("Keyboard Shortcuts")), Some("app.shortcuts"));
-    menu_model.append(Some(&t("Send Feedback")), Some("app.feedback"));
+    let list_section = gio::Menu::new();
+    list_section.append(Some(&t("Select tasks")), Some("app.select"));
+    list_section.append(Some(&t("Reload")), Some("app.reload"));
+    menu_model.append_section(None, &list_section);
+    let app_section = gio::Menu::new();
+    app_section.append(Some(&t("Settings")), Some("app.open-settings"));
+    app_section.append(Some(&t("Keyboard Shortcuts")), Some("app.shortcuts"));
+    app_section.append(Some(&t("Send Feedback")), Some("app.feedback"));
+    menu_model.append_section(None, &app_section);
 
     let menu_btn = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
@@ -856,39 +927,23 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
         .build();
     menu_btn.add_css_class("flat");
     set_a11y_label(&menu_btn, &t("Main menu"));
-    header.pack_start(&menu_btn);
+    header.pack_end(&menu_btn);
 
     let add_task_btn = gtk::ToggleButton::builder()
         .icon_name("list-add-symbolic")
-        .tooltip_text(t("Add"))
+        .tooltip_text(t("New task (Ctrl+N)"))
         .build();
     add_task_btn.add_css_class("flat");
-    set_a11y_label(&add_task_btn, &t("Add"));
-    header.pack_end(&add_task_btn);
+    set_a11y_label(&add_task_btn, &t("New task"));
+    header.pack_start(&add_task_btn);
 
     let search_btn = gtk::ToggleButton::builder()
         .icon_name("system-search-symbolic")
-        .tooltip_text(t("Search…"))
+        .tooltip_text(t("Search (Ctrl+F)"))
         .build();
     search_btn.add_css_class("flat");
     set_a11y_label(&search_btn, &t("Search…"));
-    header.pack_end(&search_btn);
-
-    let refresh_btn = gtk::Button::builder()
-        .icon_name("view-refresh-symbolic")
-        .tooltip_text(t("Reload (Ctrl+R)"))
-        .build();
-    refresh_btn.add_css_class("flat");
-    set_a11y_label(&refresh_btn, &t("Reload (Ctrl+R)"));
-    header.pack_end(&refresh_btn);
-
-    let select_btn = gtk::ToggleButton::builder()
-        .icon_name("object-select-symbolic")
-        .tooltip_text(t("Select"))
-        .build();
-    select_btn.add_css_class("flat");
-    set_a11y_label(&select_btn, &t("Select"));
-    header.pack_end(&select_btn);
+    header.pack_start(&search_btn);
 
     let overlay = adw::ToastOverlay::new();
     overlay.set_hexpand(true);
@@ -913,11 +968,10 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
     let new_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     new_row.set_margin_start(12);
     new_row.set_margin_end(12);
-    new_row.set_margin_top(6);
     new_row.set_margin_bottom(6);
 
     let new_entry = gtk::Entry::new();
-    new_entry.set_placeholder_text(Some(&t("New To-do…")));
+    new_entry.set_placeholder_text(Some(&t("New task, e.g. Buy milk +Shopping @Supermarket")));
     new_entry.set_hexpand(true);
     new_row.append(&new_entry);
 
@@ -1013,54 +1067,30 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
     add_btn.add_css_class("suggested-action");
     new_row.append(&add_btn);
 
-    // FlowBox statt Box: auf schmalen Bildschirmen (Issue #12) rutschen die
-    // Filter in die nächste Zeile, statt aus dem Fenster zu laufen.
-    let controls = gtk::FlowBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .max_children_per_line(4)
-        .min_children_per_line(1)
-        .row_spacing(6)
-        .column_spacing(12)
-        .margin_start(12)
-        .margin_end(12)
-        .margin_top(6)
-        .margin_bottom(6)
-        .build();
-
-    let sort_label = gtk::Label::builder()
-        .label(t("Sort by:"))
-        .xalign(0.0)
-        .build();
-    controls.append(&sort_label);
-
-    let sort_selector = gtk::DropDown::from_strings(&[&t("+ Topics"), &t("@ Locations"), &t("Date")]);
-    sort_selector.set_selected(state.sort_mode().to_index());
-    set_a11y_label(&sort_selector, &t("Sort by:"));
-    controls.append(&sort_selector);
-
+    // Sortierung, erledigte Aufgaben und Filter in einem Popover; was davon
+    // die Liste einschränkt, nennt das Banner unter der Kopfzeile.
     let filter_button = gtk::MenuButton::builder()
-        .label(t("Filter"))
-        .tooltip_text(t("Filter"))
-        .valign(gtk::Align::Center)
+        .icon_name("view-sort-descending-symbolic")
+        .tooltip_text(t("Sort and filter"))
+        .css_classes(["flat"])
         .build();
-    set_a11y_label(&filter_button, &t("Filter"));
+    set_a11y_label(&filter_button, &t("Sort and filter"));
     let filter_popover = gtk::Popover::new();
     filter_button.set_popover(Some(&filter_popover));
     // Neu aufbauen bei jedem Öffnen: die Projekt-/Ortsliste folgt der Datei.
     filter_popover.connect_show(clone!(#[weak] state, move |popover| {
         popover.set_child(Some(&build_filter_panel(&state)));
     }));
-    controls.append(&filter_button);
-    state.filter_button.replace(Some(filter_button));
-    state.update_filter_button();
+    header.pack_end(&filter_button);
 
-    let myday_filter = gtk::ToggleButton::builder()
-        .label(t("My Day"))
-        .tooltip_text(t("My Day"))
+    let filter_banner = adw::Banner::builder()
+        .button_label(t("Reset filters"))
         .build();
-    myday_filter.set_valign(gtk::Align::Center);
-    myday_filter.set_active(state.myday_view());
-    controls.append(&myday_filter);
+    filter_banner.connect_button_clicked(clone!(#[weak] state, move |_| {
+        state.set_filter(TodoFilter::default());
+    }));
+    state.filter_banner.replace(Some(filter_banner.clone()));
+    state.update_filter_banner();
 
     // Eingabezeile + Inline-Duplikatwarnung („Meinst du …?") untereinander;
     // die Warnung blockiert das Hinzufügen nie.
@@ -1126,7 +1156,7 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
     }
 
     let add_revealer = gtk::Revealer::builder()
-        .child(&add_column)
+        .child(&clamped(&add_column))
         .transition_type(gtk::RevealerTransitionType::SlideDown)
         .build();
 
@@ -1164,10 +1194,22 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
 
     let selection_count = gtk::Label::builder()
         .label(t("{} selected").replace("{}", "0"))
+        .ellipsize(pango::EllipsizeMode::End)
         .xalign(0.0)
         .build();
     selection_count.add_css_class("dim-label");
     selection_row.append(&selection_count);
+
+    let selection_cancel_btn = gtk::Button::builder()
+        .icon_name("window-close-symbolic")
+        .tooltip_text(t("Cancel"))
+        .css_classes(["flat"])
+        .build();
+    set_a11y_label(&selection_cancel_btn, &t("Cancel"));
+    selection_row.prepend(&selection_cancel_btn);
+    selection_cancel_btn.connect_clicked(clone!(#[weak] state, move |_| {
+        state.set_selection_mode(false);
+    }));
 
     let selection_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     selection_spacer.set_hexpand(true);
@@ -1209,17 +1251,12 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
     selection_row.append(&bulk_delete_btn);
 
     let selection_revealer = gtk::Revealer::builder()
-        .child(&selection_row)
-        .transition_type(gtk::RevealerTransitionType::SlideDown)
+        .child(&clamped(&selection_row))
+        .transition_type(gtk::RevealerTransitionType::SlideUp)
         .build();
 
     *state.selection_bar.borrow_mut() = Some(selection_revealer.clone());
     *state.selection_count_label.borrow_mut() = Some(selection_count.clone());
-    *state.selection_toggle.borrow_mut() = Some(select_btn.clone());
-
-    select_btn.connect_toggled(clone!(#[weak] state, move |btn| {
-        state.set_selection_mode(btn.is_active());
-    }));
 
     bulk_complete_btn.connect_clicked(clone!(#[weak] state, move |_| {
         state.bulk_complete(true);
@@ -1249,14 +1286,6 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
         due_popover.popdown();
         state.bulk_set_due(data::DueTarget::Sometime);
     }));
-
-    // Erzeuge das vertikale Content-Layout noch vor dem Einfügen der neuen Zeile
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    content.append(&controls);
-    content.append(&search_revealer);
-    content.append(&add_revealer);
-    content.append(&selection_revealer);
-    content.append(&overlay);
 
     let list_view = create_list_view(&state);
     *state.list_view.borrow_mut() = Some(list_view.clone());
@@ -1320,17 +1349,35 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
     });
     list_view.add_controller(nav_controller);
 
-    let scrolled = gtk::ScrolledWindow::builder()
+    // Auf breiten Fenstern bleibt die Liste eine gut lesbare Spalte.
+    let list_clamp = adw::ClampScrollable::builder()
         .child(&list_view)
+        .maximum_size(CONTENT_WIDTH)
+        .tightening_threshold(CONTENT_WIDTH)
+        .build();
+    let scrolled = gtk::ScrolledWindow::builder()
+        .child(&list_clamp)
+        .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
         .hexpand(true)
         .build();
     *state.scrolled_window.borrow_mut() = Some(scrolled.clone());
-    overlay.set_child(Some(&scrolled));
+
+    let empty_page = adw::StatusPage::builder().vexpand(true).build();
+    let list_stack = gtk::Stack::new();
+    list_stack.add_named(&scrolled, Some("list"));
+    list_stack.add_named(&empty_page, Some("empty"));
+    state.list_stack.replace(Some(list_stack.clone()));
+    state.empty_page.replace(Some(empty_page));
+    overlay.set_child(Some(&list_stack));
 
     let toolbar_view = adw::ToolbarView::new();
     toolbar_view.add_top_bar(&header);
-    toolbar_view.set_content(Some(&content));
+    toolbar_view.add_top_bar(&search_revealer);
+    toolbar_view.add_top_bar(&add_revealer);
+    toolbar_view.add_top_bar(&filter_banner);
+    toolbar_view.add_bottom_bar(&selection_revealer);
+    toolbar_view.set_content(Some(&overlay));
 
     window.set_content(Some(&toolbar_view));
 
@@ -1386,6 +1433,13 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
     app.add_action(&refresh_action);
     app.set_accels_for_action("app.reload", &["<Primary>r"]);
 
+    let select_action = gio::SimpleAction::new("select", None);
+    select_action.connect_activate(clone!(#[weak] state, move |_, _| {
+        state.set_selection_mode(!state.selection_mode.get());
+    }));
+    app.add_action(&select_action);
+    app.set_accels_for_action("app.select", &["<Primary><Shift>s"]);
+
     let settings_action = gio::SimpleAction::new("open-settings", None);
     let state_for_settings_action = Rc::clone(&state);
     let voice_btn_for_settings = voice_btn.clone();
@@ -1418,18 +1472,14 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
     app.add_action(&close_action);
     app.set_accels_for_action("app.close-window", &["<Primary>w", "<Primary>q", "<Alt>F4"]);
 
-    refresh_btn.connect_clicked(clone!(#[weak] app, move |_| {
-        app.activate_action("app.reload", None);
-    }));
-
     // Keep state alive for the window lifetime so weak references can upgrade.
     unsafe {
         window.set_data("app-state", state.clone());
     }
 
     // Kompaktmodus (Issue #12): Linux-Smartphones haben rund 360 px logische
-    // Breite. Unter 480 px wechseln die To-do-Zeilen auf ein Überlaufmenü,
-    // die Auswahlleiste auf Ikonen und die Filterleiste lässt das Sort-Label weg.
+    // Breite. Unter 480 px entfallen die Schnellaktionen der Zeilen zugunsten
+    // des Überlaufmenüs, und die Auswahlleiste zeigt Ikonen statt Text.
     let bulk_text_buttons: Vec<(gtk::Button, &'static str, String)> = vec![
         (bulk_complete_btn.clone(), "object-select-symbolic", t("Complete")),
         (bulk_reopen_btn.clone(), "edit-undo-symbolic", t("Reopen")),
@@ -1442,23 +1492,34 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
         adw::LengthUnit::Px,
     ));
     let state_apply = Rc::clone(&state);
-    let sort_label_apply = sort_label.clone();
     let bulk_apply = bulk_text_buttons.clone();
     let due_apply = bulk_due_btn.clone();
     breakpoint.connect_apply(move |_| {
         state_apply.set_compact(true);
-        sort_label_apply.set_visible(false);
         set_bulk_bar_compact(&bulk_apply, &due_apply, true);
     });
     let state_unapply = Rc::clone(&state);
-    let sort_label_unapply = sort_label.clone();
     let bulk_unapply = bulk_text_buttons.clone();
     let due_unapply = bulk_due_btn.clone();
     breakpoint.connect_unapply(move |_| {
         state_unapply.set_compact(false);
-        sort_label_unapply.set_visible(true);
         set_bulk_bar_compact(&bulk_unapply, &due_unapply, false);
     });
+
+    // Die Auswahlleiste braucht mit Text rund 750 px, auch solange sie
+    // eingeklappt ist. Der zuletzt hinzugefügte passende Breakpoint gewinnt.
+    let bulk_breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        800.0,
+        adw::LengthUnit::Px,
+    ));
+    let bulk_apply = bulk_text_buttons.clone();
+    let due_apply = bulk_due_btn.clone();
+    bulk_breakpoint.connect_apply(move |_| set_bulk_bar_compact(&bulk_apply, &due_apply, true));
+    let bulk_unapply = bulk_text_buttons.clone();
+    let due_unapply = bulk_due_btn.clone();
+    bulk_breakpoint.connect_unapply(move |_| set_bulk_bar_compact(&bulk_unapply, &due_unapply, false));
+    window.add_breakpoint(bulk_breakpoint);
     window.add_breakpoint(breakpoint);
 
     window.present();
@@ -1497,13 +1558,8 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
     // semantischen Vorschläge nicht den vollen Index-Aufbau abwarten müssen.
     state.warm_semantic_index();
 
-    sort_selector.connect_selected_notify(clone!(#[weak] state, move |dropdown| {
-        let mode = SortMode::from_index(dropdown.selected());
-        state.set_sort_mode(mode);
-    }));
-
-    myday_filter.connect_toggled(clone!(#[weak] state, move |btn| {
-        state.set_myday_view(btn.is_active());
+    view_toggle.connect_active_name_notify(clone!(#[weak] state, move |toggle| {
+        state.set_myday_view(toggle.active_name().as_deref() == Some("myday"));
     }));
 
     if let Err(err) = state.install_monitor() {
@@ -1514,6 +1570,17 @@ pub fn build_ui(app: &Application, debug_mode: bool) -> Result<()> {
     state.schedule_reminder_check();
 
     Ok(())
+}
+
+/// Höchstbreite der Liste und der Eingabezeilen darüber.
+const CONTENT_WIDTH: i32 = 820;
+
+fn clamped(child: &impl IsA<gtk::Widget>) -> adw::Clamp {
+    adw::Clamp::builder()
+        .child(child)
+        .maximum_size(CONTENT_WIDTH)
+        .tightening_threshold(CONTENT_WIDTH)
+        .build()
 }
 
 /// Auswahlleiste im Kompaktmodus (Issue #12): Text-Buttons werden zu
@@ -1579,6 +1646,125 @@ fn wire_row_action<F>(
     });
 }
 
+/// Datenschlüssel am `ListItem` für die `RowWidgets` seiner Zeile.
+const ROW_WIDGETS_KEY: &str = "row-widgets";
+
+/// Die Widgets einer Zeile, die beim Binden beschrieben werden.
+struct RowWidgets {
+    stack: gtk::Stack,
+    header_box: gtk::Box,
+    header_label: gtk::Label,
+    header_count: gtk::Label,
+    select_check: gtk::CheckButton,
+    check: gtk::CheckButton,
+    text: RowText,
+    actions: gtk::Box,
+    myday_btn: gtk::Button,
+    menu_btn: gtk::MenuButton,
+    picker_text: RowText,
+}
+
+/// Titel, darunter Fälligkeit und übrige Angaben einer Aufgabe.
+struct RowText {
+    column: gtk::Box,
+    title: gtk::Label,
+    details: gtk::Box,
+    due: gtk::Label,
+    note: gtk::Image,
+    meta: gtk::Label,
+}
+
+impl RowText {
+    fn new() -> Self {
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        column.set_hexpand(true);
+        column.set_valign(gtk::Align::Center);
+        let title = gtk::Label::builder()
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .lines(2)
+            .css_classes(["task-title"])
+            .build();
+        column.append(&title);
+
+        let details = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let due = gtk::Label::builder()
+            .css_classes(["caption", "numeric"])
+            .build();
+        details.append(&due);
+        let note = gtk::Image::builder()
+            .icon_name("text-x-generic-symbolic")
+            .pixel_size(12)
+            .css_classes(["dim-label"])
+            .build();
+        set_a11y_label(&note, &t("Note"));
+        details.append(&note);
+        let meta = gtk::Label::builder()
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(pango::EllipsizeMode::End)
+            .css_classes(["caption", "dim-label"])
+            .build();
+        details.append(&meta);
+        column.append(&details);
+        Self { column, title, details, due, note, meta }
+    }
+
+    fn show(&self, todo: &TodoItem, today: NaiveDate, grouped_by: Option<SortMode>) {
+        self.title.set_text(&todo.title);
+        set_css_class(&self.title, "done", todo.done);
+        set_css_class(&self.title, "dim-label", todo.done);
+
+        let horizon = Horizon::of(todo.due, today);
+        if let Some(due) = todo.due {
+            self.due.set_text(&due_view::due_label(due, today));
+        }
+        self.due.set_visible(todo.due.is_some());
+        let overdue = !todo.done && horizon == Horizon::Overdue;
+        let due_today = !todo.done && horizon == Horizon::Today;
+        set_css_class(&self.due, "error", overdue);
+        set_css_class(&self.due, "accent", due_today);
+        set_css_class(&self.due, "dim-label", !overdue && !due_today);
+
+        self.note.set_visible(todo.note.is_some());
+        self.note.set_tooltip_text(todo.note.as_deref());
+        let meta = format_metadata(todo, grouped_by);
+        self.meta.set_visible(!meta.is_empty());
+        self.meta.set_text(&meta);
+        self.details.set_visible(todo.due.is_some() || todo.note.is_some() || !meta.is_empty());
+    }
+}
+
+fn set_css_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
+    if on {
+        widget.add_css_class(class);
+    } else {
+        widget.remove_css_class(class);
+    }
+}
+
+/// `actions` nur zeigen, solange der Zeiger oder der Tastaturfokus in `row`
+/// ist. Sie liegen über dem Zeilenende: so kosten sie den Text keinen Platz,
+/// und nichts springt beim Überfahren. Unsichtbar nehmen die Knöpfe keine Klicks an: auf Touchscreens gibt es kein
+/// Überfahren, ein Tippen träfe sonst einen Knopf, den man nicht sieht.
+fn reveal_on_approach(row: &gtk::Stack, actions: &gtk::Box) {
+    let motion = gtk::EventControllerMotion::new();
+    let focus = gtk::EventControllerFocus::new();
+    let update = Rc::new(clone!(#[weak] actions, #[weak] motion, #[weak] focus, move || {
+        let shown = motion.contains_pointer() || focus.contains_focus();
+        actions.set_opacity(if shown { 1.0 } else { 0.0 });
+        actions.set_can_target(shown);
+    }));
+    update();
+    let on_motion = Rc::clone(&update);
+    motion.connect_contains_pointer_notify(move |_| on_motion());
+    focus.connect_contains_focus_notify(move |_| update());
+    row.add_controller(motion);
+    actions.add_controller(focus);
+}
+
 fn create_list_view(state: &Rc<AppState>) -> gtk::ListView {
     let factory = gtk::SignalListItemFactory::new();
     let state_weak = Rc::downgrade(state);
@@ -1597,15 +1783,17 @@ fn create_list_view(state: &Rc<AppState>) -> gtk::ListView {
         let header_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         header_box.set_margin_start(12);
         header_box.set_margin_end(12);
-        header_box.set_margin_top(8);
-        header_box.set_margin_bottom(4);
         let header_label = gtk::Label::builder()
             .xalign(0.0)
-            .label("")
+            .ellipsize(pango::EllipsizeMode::End)
             .build();
-        header_label.add_css_class("heading");
-        header_label.add_css_class("dim-label");
         header_box.append(&header_label);
+        let header_count = gtk::Label::builder()
+            .css_classes(["dim-label", "numeric", "caption"])
+            .margin_start(8)
+            .valign(gtk::Align::Center)
+            .build();
+        header_box.append(&header_count);
         stack.add_named(&header_box, Some("header"));
 
         // Todo row
@@ -1629,111 +1817,87 @@ fn create_list_view(state: &Rc<AppState>) -> gtk::ListView {
         set_a11y_label(&check, &t("Mark as done"));
         container.append(&check);
 
-        let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        let title = gtk::Label::builder()
-            .xalign(0.0)
-            .ellipsize(pango::EllipsizeMode::End)
-            .wrap(true)
-            .wrap_mode(pango::WrapMode::WordChar)
-            .build();
-        title.add_css_class("title-4");
-        column.append(&title);
+        let text = RowText::new();
+        let text_overlay = gtk::Overlay::builder().child(&text.column).hexpand(true).build();
+        container.append(&text_overlay);
 
-        let meta = gtk::Label::builder()
-            .xalign(0.0)
-            .wrap(true)
-            .wrap_mode(pango::WrapMode::WordChar)
-            .build();
-        meta.add_css_class("dim-label");
-        column.append(&meta);
-
-        container.append(&column);
-
-        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        spacer.set_hexpand(true);
-        container.append(&spacer);
+        // Verschieben: nur sichtbar, solange der Zeiger oder der Fokus in
+        // der Zeile ist. Alles davon steht auch im Menü daneben.
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        actions.add_css_class("row-actions");
+        actions.set_halign(gtk::Align::End);
+        for (icon, label, target) in [
+            ("x-office-calendar-symbolic", t("Set due date to today"), data::DueTarget::Today),
+            ("go-next-symbolic", t("Postpone to tomorrow"), data::DueTarget::Tomorrow),
+            ("weather-clear-symbolic", t("Postpone to weekend"), data::DueTarget::Weekend),
+            ("alarm-symbolic", t("Postpone to 'sometimes'"), data::DueTarget::Sometime),
+        ] {
+            let button = gtk::Button::builder()
+                .icon_name(icon)
+                .tooltip_text(&label)
+                .css_classes(["flat"])
+                .valign(gtk::Align::Center)
+                .build();
+            set_a11y_label(&button, &label);
+            wire_row_action(&button, list_item, &factory_state, move |state, todo| {
+                state.set_due(todo, target);
+            });
+            actions.append(&button);
+        }
+        text_overlay.add_overlay(&actions);
+        reveal_on_approach(&stack, &actions);
 
         let myday_btn = gtk::Button::builder()
-            .icon_name("starred-symbolic")
-            .tooltip_text(t("My Day"))
+            .icon_name("non-starred-symbolic")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat", "row-star"])
             .build();
-        myday_btn.set_valign(gtk::Align::Center);
-        myday_btn.add_css_class("flat");
-        set_a11y_label(&myday_btn, &t("My Day"));
+        wire_row_action(&myday_btn, list_item, &factory_state, |state, todo| {
+            state.toggle_myday(todo);
+        });
         container.append(&myday_btn);
 
-        let today_btn = gtk::Button::builder()
-            .icon_name("x-office-calendar-symbolic")
-            .tooltip_text(t("Set due date to today"))
-            .build();
-        today_btn.set_valign(gtk::Align::Center);
-        today_btn.add_css_class("flat");
-        set_a11y_label(&today_btn, &t("Set due date to today"));
-        container.append(&today_btn);
-
-        let tomorrow_btn = gtk::Button::builder()
-            .icon_name("go-next-symbolic")
-            .tooltip_text(t("Postpone to tomorrow"))
-            .build();
-        tomorrow_btn.set_valign(gtk::Align::Center);
-        tomorrow_btn.add_css_class("flat");
-        set_a11y_label(&tomorrow_btn, &t("Postpone to tomorrow"));
-        container.append(&tomorrow_btn);
-
-        let weekend_btn = gtk::Button::builder()
-            .icon_name("weather-clear-symbolic")
-            .tooltip_text(t("Postpone to weekend"))
-            .build();
-        weekend_btn.set_valign(gtk::Align::Center);
-        weekend_btn.add_css_class("flat");
-        set_a11y_label(&weekend_btn, &t("Postpone to weekend"));
-        container.append(&weekend_btn);
-
-        let sometimes_btn = gtk::Button::builder()
-            .icon_name("alarm-symbolic")
-            .tooltip_text(t("Postpone to 'sometimes'"))
-            .build();
-        sometimes_btn.set_valign(gtk::Align::Center);
-        sometimes_btn.add_css_class("flat");
-        set_a11y_label(&sometimes_btn, &t("Postpone to 'sometimes'"));
-        container.append(&sometimes_btn);
-
-        // Kompaktmodus (Issue #12): auf schmalen Fenstern ersetzt ein
-        // Überlaufmenü die fünf Schnellaktionen.
         let menu_btn = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
             .tooltip_text(t("More actions"))
+            .valign(gtk::Align::Center)
+            .css_classes(["flat", "row-menu"])
             .build();
-        menu_btn.set_valign(gtk::Align::Center);
-        menu_btn.add_css_class("flat");
         set_a11y_label(&menu_btn, &t("More actions"));
-
-        let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        menu_box.set_margin_top(6);
-        menu_box.set_margin_bottom(6);
-        menu_box.set_margin_start(6);
-        menu_box.set_margin_end(6);
-        let menu_myday_btn = gtk::Button::with_label(&t("My Day"));
-        let menu_today_btn = gtk::Button::with_label(&t("Set due date to today"));
-        let menu_tomorrow_btn = gtk::Button::with_label(&t("Postpone to tomorrow"));
-        let menu_weekend_btn = gtk::Button::with_label(&t("Postpone to weekend"));
-        let menu_nextweek_btn = gtk::Button::with_label(&t("Postpone to next week"));
-        let menu_sometimes_btn = gtk::Button::with_label(&t("Postpone to 'sometimes'"));
-        for btn in [
-            &menu_myday_btn,
-            &menu_today_btn,
-            &menu_tomorrow_btn,
-            &menu_weekend_btn,
-            &menu_nextweek_btn,
-            &menu_sometimes_btn,
-        ] {
-            btn.add_css_class("flat");
-            btn.set_halign(gtk::Align::Fill);
-            menu_box.append(btn);
-        }
+        let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let menu_popover = gtk::Popover::builder().child(&menu_box).build();
+        menu_popover.add_css_class("menu");
         menu_btn.set_popover(Some(&menu_popover));
+        let add_menu_item = |label: String, action: fn(&Rc<AppState>, &TodoItem)| {
+            let button = gtk::Button::builder()
+                .child(&gtk::Label::builder().label(&label).xalign(0.0).build())
+                .css_classes(["flat", "body"])
+                .build();
+            // Vor der Aktion schließen: sie kann die Zeile ersetzen.
+            button.connect_clicked(clone!(#[weak] menu_popover, move |_| menu_popover.popdown()));
+            wire_row_action(&button, list_item, &factory_state, action);
+            menu_box.append(&button);
+        };
+        add_menu_item(t("My Day"), |state, todo| state.toggle_myday(todo));
+        menu_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        add_menu_item(t("Set due date to today"), |state, todo| state.set_due_today(todo));
+        add_menu_item(t("Postpone to tomorrow"), |state, todo| state.set_due_tomorrow(todo));
+        add_menu_item(t("Postpone to weekend"), |state, todo| state.set_due_weekend(todo));
+        add_menu_item(t("Postpone to next week"), |state, todo| state.set_due_next_week(todo));
+        add_menu_item(t("Postpone to 'sometimes'"), |state, todo| state.set_due_sometimes(todo));
+        menu_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        add_menu_item(t("Delete"), |state, todo| state.request_delete(todo));
         container.append(&menu_btn);
+
+        // Rechtsklick auf die Zeile öffnet dasselbe Menü.
+        let secondary_click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+        secondary_click.connect_pressed(clone!(#[weak] menu_btn, move |gesture, _, _, _| {
+            if menu_btn.is_visible() {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                menu_btn.popup();
+            }
+        }));
+        container.add_controller(secondary_click);
 
         stack.add_named(&container, Some("item"));
 
@@ -1753,23 +1917,8 @@ fn create_list_view(state: &Rc<AppState>) -> gtk::ListView {
         set_a11y_label(&picker_add_btn, &t("Add to My Day"));
         picker_box.append(&picker_add_btn);
 
-        let picker_column = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        let picker_title = gtk::Label::builder()
-            .xalign(0.0)
-            .ellipsize(pango::EllipsizeMode::End)
-            .wrap(true)
-            .wrap_mode(pango::WrapMode::WordChar)
-            .build();
-        picker_column.append(&picker_title);
-
-        let picker_meta = gtk::Label::builder()
-            .xalign(0.0)
-            .wrap(true)
-            .wrap_mode(pango::WrapMode::WordChar)
-            .build();
-        picker_meta.add_css_class("dim-label");
-        picker_column.append(&picker_meta);
-        picker_box.append(&picker_column);
+        let picker_text = RowText::new();
+        picker_box.append(&picker_text.column);
 
         stack.add_named(&picker_box, Some("picker"));
         list_item.set_child(Some(&stack));
@@ -1842,20 +1991,19 @@ fn create_list_view(state: &Rc<AppState>) -> gtk::ListView {
         stack.add_controller(key_controller);
 
         unsafe {
-            list_item.set_data("stack", stack.downgrade());
-            list_item.set_data("header-label", header_label.downgrade());
-            list_item.set_data("todo-check", check.downgrade());
-            list_item.set_data("select-check", select_check.downgrade());
-            list_item.set_data("todo-title", title.downgrade());
-            list_item.set_data("todo-meta", meta.downgrade());
-            list_item.set_data("todo-button", tomorrow_btn.downgrade());
-            list_item.set_data("todo-menu-btn", menu_btn.downgrade());
-            list_item.set_data("todo-myday-btn", myday_btn.downgrade());
-            list_item.set_data("todo-today-btn", today_btn.downgrade());
-            list_item.set_data("todo-weekend-btn", weekend_btn.downgrade());
-            list_item.set_data("todo-sometimes-btn", sometimes_btn.downgrade());
-            list_item.set_data("picker-title", picker_title.downgrade());
-            list_item.set_data("picker-meta", picker_meta.downgrade());
+            list_item.set_data(ROW_WIDGETS_KEY, RowWidgets {
+                stack: stack.clone(),
+                header_box: header_box.clone(),
+                header_label: header_label.clone(),
+                header_count: header_count.clone(),
+                select_check: select_check.clone(),
+                check: check.clone(),
+                text,
+                actions: actions.clone(),
+                myday_btn: myday_btn.clone(),
+                menu_btn: menu_btn.clone(),
+                picker_text,
+            });
         }
 
         // Auswahl-Checkbox: Marker in die Auswahl aufnehmen/entfernen
@@ -1935,140 +2083,6 @@ fn create_list_view(state: &Rc<AppState>) -> gtk::ListView {
             }
         });
 
-        let myday_list = list_item.downgrade();
-        let myday_state = factory_state.clone();
-        myday_btn.connect_clicked(move |_| {
-            let Some(list_item) = myday_list.upgrade() else {
-                return;
-            };
-            let Some(obj) = list_item.item() else {
-                return;
-            };
-            let Ok(todo_obj) = obj.downcast::<BoxedAnyObject>() else {
-                return;
-            };
-            let entry = todo_obj.borrow::<ListEntry>();
-            let todo = match &*entry {
-                ListEntry::Item(todo) => todo.clone(),
-                _ => return,
-            };
-
-            if let Some(state) = myday_state.upgrade() {
-                state.toggle_myday(&todo);
-            }
-        });
-
-        let tomorrow_list = list_item.downgrade();
-        let tomorrow_state = factory_state.clone();
-        tomorrow_btn.connect_clicked(move |_| {
-            let Some(list_item) = tomorrow_list.upgrade() else {
-                return;
-            };
-            let Some(obj) = list_item.item() else {
-                return;
-            };
-            let Ok(todo_obj) = obj.downcast::<BoxedAnyObject>() else {
-                return;
-            };
-            let entry = todo_obj.borrow::<ListEntry>();
-            let todo = match &*entry {
-                ListEntry::Item(todo) => todo.clone(),
-                _ => return,
-            };
-
-            if let Some(state) = tomorrow_state.upgrade() {
-                state.set_due_tomorrow(&todo);
-            }
-        });
-
-        let weekend_list = list_item.downgrade();
-        let weekend_state = factory_state.clone();
-        weekend_btn.connect_clicked(move |_| {
-            let Some(list_item) = weekend_list.upgrade() else {
-                return;
-            };
-            let Some(obj) = list_item.item() else {
-                return;
-            };
-            let Ok(todo_obj) = obj.downcast::<BoxedAnyObject>() else {
-                return;
-            };
-            let entry = todo_obj.borrow::<ListEntry>();
-            let todo = match &*entry {
-                ListEntry::Item(todo) => todo.clone(),
-                _ => return,
-            };
-
-            if let Some(state) = weekend_state.upgrade() {
-                state.set_due_weekend(&todo);
-            }
-        });
-
-        let today_list = list_item.downgrade();
-        let today_state = factory_state.clone();
-        today_btn.connect_clicked(move |_| {
-            let Some(list_item) = today_list.upgrade() else {
-                return;
-            };
-            let Some(obj) = list_item.item() else {
-                return;
-            };
-            let Ok(todo_obj) = obj.downcast::<BoxedAnyObject>() else {
-                return;
-            };
-            let entry = todo_obj.borrow::<ListEntry>();
-            let todo = match &*entry {
-                ListEntry::Item(todo) => todo.clone(),
-                _ => return,
-            };
-
-            if let Some(state) = today_state.upgrade() {
-                state.set_due_today(&todo);
-            }
-        });
-
-        let sometimes_list = list_item.downgrade();
-        let sometimes_state = factory_state.clone();
-        sometimes_btn.connect_clicked(move |_| {
-            let Some(list_item) = sometimes_list.upgrade() else {
-                return;
-            };
-            let Some(obj) = list_item.item() else {
-                return;
-            };
-            let Ok(todo_obj) = obj.downcast::<BoxedAnyObject>() else {
-                return;
-            };
-            let entry = todo_obj.borrow::<ListEntry>();
-            let todo = match &*entry {
-                ListEntry::Item(todo) => todo.clone(),
-                _ => return,
-            };
-
-            if let Some(state) = sometimes_state.upgrade() {
-                state.set_due_sometimes(&todo);
-            }
-        });
-
-        wire_row_action(&menu_myday_btn, list_item, &factory_state, |state, todo| {
-            state.toggle_myday(todo);
-        });
-        wire_row_action(&menu_today_btn, list_item, &factory_state, |state, todo| {
-            state.set_due_today(todo);
-        });
-        wire_row_action(&menu_tomorrow_btn, list_item, &factory_state, |state, todo| {
-            state.set_due_tomorrow(todo);
-        });
-        wire_row_action(&menu_weekend_btn, list_item, &factory_state, |state, todo| {
-            state.set_due_weekend(todo);
-        });
-        wire_row_action(&menu_nextweek_btn, list_item, &factory_state, |state, todo| {
-            state.set_due_next_week(todo);
-        });
-        wire_row_action(&menu_sometimes_btn, list_item, &factory_state, |state, todo| {
-            state.set_due_sometimes(todo);
-        });
-
         let picker_list = list_item.downgrade();
         let picker_state = factory_state.clone();
         picker_add_btn.connect_clicked(move |_| {
@@ -2111,187 +2125,82 @@ fn create_list_view(state: &Rc<AppState>) -> gtk::ListView {
         let is_header = matches!(&*entry, ListEntry::Header(_));
         list_item.set_selectable(!is_header);
         list_item.set_activatable(!is_header);
-        let Some(stack_ref_ptr) = (unsafe { list_item.data::<glib::WeakRef<gtk::Stack>>("stack") }) else {
+        let Some(row) = (unsafe { list_item.data::<RowWidgets>(ROW_WIDGETS_KEY) }) else {
             return;
         };
-        let Some(stack) = unsafe { stack_ref_ptr.as_ref() }.upgrade() else {
+        let row = unsafe { row.as_ref() };
+        let Some(state) = highlight_state.upgrade() else {
             return;
         };
 
         // Für `visible_rows`: welcher Eintrag gerade in dieser Zeile steht.
-        unsafe { stack.set_data(ROW_ENTRY_KEY, todo_obj.clone()) };
+        unsafe { row.stack.set_data(ROW_ENTRY_KEY, todo_obj.clone()) };
 
-        let highlight_marker = highlight_state
-            .upgrade()
-            .and_then(|s| s.recently_updated.borrow().clone());
-
+        // Zeilen werden wiederverwendet: jeder Zweig setzt alles neu.
+        let today = Local::now().date_naive();
+        let grouped_by = state.grouped_by();
         match &*entry {
-            ListEntry::Header(label) => {
-                stack.set_visible_child_name("header");
-                stack.remove_css_class("selected-row");
-                if let Some(header_ref_ptr) = unsafe {
-                    list_item.data::<glib::WeakRef<gtk::Label>>("header-label")
-                }
-                    && let Some(header_label) = unsafe { header_ref_ptr.as_ref() }.upgrade() {
-                        header_label.set_text(label);
-                    }
+            ListEntry::Header(header) => {
+                row.stack.set_visible_child_name("header");
+                set_css_class(&row.stack, "pulse", false);
+                set_css_class(&row.stack, "selected-row", false);
+                row.header_box.set_margin_top(if header.sub { 6 } else { 18 });
+                row.header_box.set_margin_bottom(if header.sub { 2 } else { 6 });
+                row.header_label.set_text(&header.label);
+                set_css_class(&row.header_label, "heading", !header.sub && header.count.is_some());
+                set_css_class(&row.header_label, "caption-heading", header.sub);
+                set_css_class(&row.header_label, "dim-label", header.sub || header.count.is_none());
+                row.header_count.set_visible(header.count.is_some());
+                row.header_count.set_text(&header.count.unwrap_or_default().to_string());
             }
             ListEntry::Item(todo) => {
-                stack.set_visible_child_name("item");
-                let is_highlighted = todo
-                    .key
-                    .marker
-                    .as_ref()
-                    .map(|m| highlight_marker.as_deref() == Some(m.as_str()))
-                    .unwrap_or(false);
+                row.stack.set_visible_child_name("item");
+                let marker = todo.key.marker.as_deref();
+                let is_highlighted =
+                    marker.is_some() && state.recently_updated.borrow().as_deref() == marker;
+                let selection_mode = state.selection_mode.get();
+                let is_selected = selection_mode
+                    && marker.is_some_and(|m| state.selected_markers.borrow().contains(m));
+                let compact = state.compact.get();
+                set_css_class(&row.stack, "pulse", is_highlighted);
+                set_css_class(&row.stack, "selected-row", is_selected);
 
-                if is_highlighted {
-                    stack.add_css_class("pulse");
-                } else {
-                    stack.remove_css_class("pulse");
+                row.select_check.set_visible(selection_mode);
+                if row.select_check.is_active() != is_selected {
+                    row.select_check.set_active(is_selected);
+                }
+                row.check.set_visible(!selection_mode);
+                set_css_class(&row.check, "compact-touch", compact);
+                if row.check.is_active() != todo.done {
+                    row.check.set_active(todo.done);
                 }
 
-                // Mehrfachauswahl: Sichtbarkeiten in BEIDEN Modi explizit
-                // setzen, da Zeilen recycelt werden.
-                let (selection_mode, is_selected) = highlight_state
-                    .upgrade()
-                    .map(|s| {
-                        let mode = s.selection_mode.get();
-                        let sel = mode
-                            && todo
-                                .key
-                                .marker
-                                .as_deref()
-                                .map(|m| s.selected_markers.borrow().contains(m))
-                                .unwrap_or(false);
-                        (mode, sel)
-                    })
-                    .unwrap_or((false, false));
-
-                let compact = highlight_state
-                    .upgrade()
-                    .map(|s| s.compact.get())
-                    .unwrap_or(false);
-
-                if is_selected {
-                    stack.add_css_class("selected-row");
-                } else {
-                    stack.remove_css_class("selected-row");
-                }
-
-                if let Some(select_ref_ptr) = unsafe {
-                    list_item.data::<glib::WeakRef<gtk::CheckButton>>("select-check")
-                }
-                    && let Some(select_widget) = unsafe { select_ref_ptr.as_ref() }.upgrade() {
-                        select_widget.set_visible(selection_mode);
-                        if select_widget.is_active() != is_selected {
-                            select_widget.set_active(is_selected);
-                        }
-                    }
-
-                for button_key in [
-                    "todo-myday-btn",
-                    "todo-today-btn",
-                    "todo-button",
-                    "todo-weekend-btn",
-                    "todo-sometimes-btn",
-                ] {
-                    if let Some(btn_ref_ptr) = unsafe {
-                        list_item.data::<glib::WeakRef<gtk::Button>>(button_key)
-                    }
-                        && let Some(btn) = unsafe { btn_ref_ptr.as_ref() }.upgrade() {
-                            btn.set_visible(!selection_mode && !compact);
-                        }
-                }
+                row.actions.set_visible(!selection_mode && !compact);
+                row.menu_btn.set_visible(!selection_mode);
+                set_css_class(&row.menu_btn, "compact-touch", compact);
 
                 // Gefüllter Stern = heute in "Mein Tag", leerer = nicht.
-                if let Some(btn_ref_ptr) = unsafe {
-                    list_item.data::<glib::WeakRef<gtk::Button>>("todo-myday-btn")
-                }
-                    && let Some(btn) = unsafe { btn_ref_ptr.as_ref() }.upgrade() {
-                        let in_myday = todo.myday == Some(Local::now().date_naive());
-                        let (icon, tip) = if in_myday {
-                            ("starred-symbolic", t("Remove from My Day"))
-                        } else {
-                            ("non-starred-symbolic", t("Add to My Day"))
-                        };
-                        btn.set_icon_name(icon);
-                        btn.set_tooltip_text(Some(&tip));
-                        set_a11y_label(&btn, &tip);
-                    }
+                let in_myday = todo.myday == Some(today);
+                let (icon, tip) = if in_myday {
+                    ("starred-symbolic", t("Remove from My Day"))
+                } else {
+                    ("non-starred-symbolic", t("Add to My Day"))
+                };
+                row.myday_btn.set_visible(!selection_mode && !compact);
+                row.myday_btn.set_icon_name(icon);
+                row.myday_btn.set_tooltip_text(Some(&tip));
+                set_css_class(&row.myday_btn, "accent", in_myday);
+                set_a11y_label(&row.myday_btn, &tip);
 
-                if let Some(menu_ref_ptr) = unsafe {
-                    list_item.data::<glib::WeakRef<gtk::MenuButton>>("todo-menu-btn")
-                }
-                    && let Some(menu_widget) = unsafe { menu_ref_ptr.as_ref() }.upgrade() {
-                        menu_widget.set_visible(!selection_mode && compact);
-                        if compact {
-                            menu_widget.add_css_class("compact-touch");
-                        } else {
-                            menu_widget.remove_css_class("compact-touch");
-                        }
-                    }
-
-                if let Some(check_ref_ptr) = unsafe {
-                    list_item.data::<glib::WeakRef<gtk::CheckButton>>("todo-check")
-                }
-                    && let Some(check_widget) = unsafe { check_ref_ptr.as_ref() }.upgrade() {
-                        check_widget.set_visible(!selection_mode);
-                        if compact {
-                            check_widget.add_css_class("compact-touch");
-                        } else {
-                            check_widget.remove_css_class("compact-touch");
-                        }
-                        if check_widget.is_active() != todo.done {
-                            check_widget.set_active(todo.done);
-                        }
-                    }
-                if let Some(title_ref_ptr) = unsafe {
-                    list_item.data::<glib::WeakRef<gtk::Label>>("todo-title")
-                }
-                    && let Some(title_widget) = unsafe { title_ref_ptr.as_ref() }.upgrade() {
-                        title_widget.set_text(&todo.title);
-                        if todo.done {
-                            title_widget.add_css_class("dim-label");
-                        } else {
-                            title_widget.remove_css_class("dim-label");
-                        }
-                        // In "Mein Tag" bleiben erledigte Aufgaben (auch
-                        // wiederkehrende, deren nächste Instanz sofort wieder
-                        // aktiv auftaucht) durchgestrichen sichtbar.
-                        let in_myday = highlight_state.upgrade().map(|s| s.myday_view()).unwrap_or(false);
-                        if todo.done && in_myday {
-                            let attrs = pango::AttrList::new();
-                            attrs.insert(pango::AttrInt::new_strikethrough(true));
-                            title_widget.set_attributes(Some(&attrs));
-                        } else {
-                            title_widget.set_attributes(None);
-                        }
-                    }
-                if let Some(meta_ref_ptr) = unsafe {
-                    list_item.data::<glib::WeakRef<gtk::Label>>("todo-meta")
-                }
-                    && let Some(meta_widget) = unsafe { meta_ref_ptr.as_ref() }.upgrade() {
-                        meta_widget.set_text(&format_metadata(todo));
-                    }
+                // „Mein Tag" zeigt die geplanten Aufgaben ohne Gruppen.
+                let grouped_by = grouped_by.filter(|_| !state.myday_view());
+                row.text.show(todo, today, grouped_by);
             }
             ListEntry::PickerItem(todo) => {
-                stack.set_visible_child_name("picker");
-                stack.remove_css_class("pulse");
-                stack.remove_css_class("selected-row");
-
-                if let Some(title_ref_ptr) = unsafe {
-                    list_item.data::<glib::WeakRef<gtk::Label>>("picker-title")
-                }
-                    && let Some(title_widget) = unsafe { title_ref_ptr.as_ref() }.upgrade() {
-                        title_widget.set_text(&todo.title);
-                    }
-                if let Some(meta_ref_ptr) = unsafe {
-                    list_item.data::<glib::WeakRef<gtk::Label>>("picker-meta")
-                }
-                    && let Some(meta_widget) = unsafe { meta_ref_ptr.as_ref() }.upgrade() {
-                        meta_widget.set_text(&format_metadata(todo));
-                    }
+                row.stack.set_visible_child_name("picker");
+                set_css_class(&row.stack, "pulse", false);
+                set_css_class(&row.stack, "selected-row", false);
+                row.picker_text.show(todo, today, grouped_by);
             }
         }
     });
@@ -2300,6 +2209,7 @@ fn create_list_view(state: &Rc<AppState>) -> gtk::ListView {
     model.set_autoselect(false);
     model.set_can_unselect(true);
     let list_view = gtk::ListView::new(Some(model.clone()), Some(factory));
+    list_view.add_css_class("todo-list");
     list_view.set_single_click_activate(true);
     // single-click-activate wählt die Zeile unter dem Zeiger aus; ohne das
     // bliebe die Hervorhebung stehen, nachdem die Maus die Liste verlassen hat.
@@ -2409,9 +2319,11 @@ struct AppState {
     row_context: RefCell<Option<RowContext>>,
     selection_bar: RefCell<Option<gtk::Revealer>>,
     selection_count_label: RefCell<Option<gtk::Label>>,
-    selection_toggle: RefCell<Option<gtk::ToggleButton>>,
-    /// Filter-Knopf in der Kopfzeile; sein Label zeigt die Zahl aktiver Filter.
-    filter_button: RefCell<Option<gtk::MenuButton>>,
+    /// Nennt den aktiven Filter; ohne Filter eingeklappt.
+    filter_banner: RefCell<Option<adw::Banner>>,
+    /// Schaltet zwischen der Liste und `empty_page` um.
+    list_stack: RefCell<Option<gtk::Stack>>,
+    empty_page: RefCell<Option<adw::StatusPage>>,
     /// Lazy geladener Embedding-Index (semantische Vorschläge); wird bei
     /// Fingerprint- oder Modellwechsel transparent neu aufgebaut.
     embedding_cache: RefCell<Option<Rc<embeddings::EmbeddingCache>>>,
@@ -2495,8 +2407,9 @@ impl AppState {
             row_context: RefCell::new(None),
             selection_bar: RefCell::new(None),
             selection_count_label: RefCell::new(None),
-            selection_toggle: RefCell::new(None),
-            filter_button: RefCell::new(None),
+            filter_banner: RefCell::new(None),
+            list_stack: RefCell::new(None),
+            empty_page: RefCell::new(None),
             embedding_cache: RefCell::new(None),
             embedding_index_building: Cell::new(false),
             query_embed_cache: RefCell::new(HashMap::new()),
@@ -2857,11 +2770,12 @@ impl AppState {
             if fresh.is_empty() {
                 return;
             }
-            state
-                .store
-                .append(&BoxedAnyObject::new(ListEntry::Header(t(
-                    "Similar by meaning",
-                ))));
+            // Die Titelsuche kann leer ausgegangen sein.
+            state.update_empty_page(false, true);
+            state.store.append(&BoxedAnyObject::new(ListEntry::section(
+                t("Similar by meaning"),
+                fresh.len(),
+            )));
             for item in fresh {
                 state.store.append(&BoxedAnyObject::new(ListEntry::Item(item)));
             }
@@ -3228,20 +3142,12 @@ impl AppState {
     fn set_due(self: &Rc<Self>, todo: &TodoItem, target: data::DueTarget) {
         let target = data::resolve_target(target, todo.due);
         let due = data::due_for_target(target, todo.due);
-        let label = match target {
-            data::DueTarget::Today => "Fällig heute ({})",
-            data::DueTarget::Tomorrow => "Fällig morgen ({})",
-            data::DueTarget::DayAfterTomorrow => "Fällig übermorgen ({})",
-            data::DueTarget::Weekend => "Fällig am Wochenende ({})",
-            data::DueTarget::WeekendAfterNext => "Fällig am übernächsten Wochenende ({})",
-            data::DueTarget::InAWeek => "Fällig in einer Woche ({})",
-            data::DueTarget::Sometime => "Fällig irgendwann ({})",
-        };
         self.submit(data::PendingOp::SetDue {
             keys: vec![todo.key.clone()],
             target,
         });
-        self.show_undo_toast(&label.replace("{}", &due.format("%Y-%m-%dT%H:%M").to_string()));
+        let label = due_view::due_label(due, Local::now().date_naive());
+        self.show_undo_toast(&t("Due: {}").replace("{}", &label));
     }
 
     fn set_due_today(self: &Rc<Self>, todo: &TodoItem) {
@@ -3378,11 +3284,8 @@ impl AppState {
             return;
         };
 
-        let dialog = adw::PreferencesWindow::builder()
+        let dialog = adw::PreferencesDialog::builder()
             .title(t("Settings"))
-            .transient_for(&parent)
-            .modal(true)
-            .default_width(480)
             .build();
 
         // --- General Page ---
@@ -3418,18 +3321,22 @@ impl AppState {
 
         // "Select existing file" button
         let select_btn = gtk::Button::builder()
-            .label(t("Select file…"))
+            .icon_name("document-open-symbolic")
+            .tooltip_text(t("Select file…"))
             .valign(gtk::Align::Center)
             .build();
         select_btn.add_css_class("flat");
+        set_a11y_label(&select_btn, &t("Select file…"));
         db_row.add_suffix(&select_btn);
 
         // "Create new file" button
         let new_btn = gtk::Button::builder()
-            .label(t("Create new file"))
+            .icon_name("document-new-symbolic")
+            .tooltip_text(t("Create new file"))
             .valign(gtk::Align::Center)
             .build();
         new_btn.add_css_class("flat");
+        set_a11y_label(&new_btn, &t("Create new file"));
         db_row.add_suffix(&new_btn);
 
         storage_group.add(&db_row);
@@ -3444,7 +3351,7 @@ impl AppState {
         });
 
         // Connect "Select file" button – opens a file chooser dialog
-        let fd_parent = dialog.clone();
+        let fd_parent = parent.clone();
         let state_select = Rc::clone(self);
         let db_row_select = db_row.clone();
         select_btn.connect_clicked(move |_| {
@@ -3483,7 +3390,7 @@ impl AppState {
         });
 
         // Connect "New file" button – opens a save dialog
-        let fd_parent2 = dialog.clone();
+        let fd_parent2 = parent.clone();
         let state_new = Rc::clone(self);
         let db_row_new = db_row.clone();
         new_btn.connect_clicked(move |_| {
@@ -4107,7 +4014,7 @@ impl AppState {
             .build();
         info_group.add(&license_row);
 
-        dialog.present();
+        dialog.present(Some(&parent));
     }
 
     fn set_show_completed(&self, show: bool) {
@@ -4133,7 +4040,7 @@ impl AppState {
         }
 
         self.persist_preferences();
-        self.update_filter_button();
+        self.update_filter_banner();
         self.repopulate_store();
     }
 
@@ -4144,18 +4051,54 @@ impl AppState {
         self.set_filter(filter);
     }
 
-    fn update_filter_button(&self) {
-        let Some(button) = self.filter_button.borrow().clone() else {
+    fn update_filter_banner(&self) {
+        let Some(banner) = self.filter_banner.borrow().clone() else {
             return;
         };
-        let count = self.filter().active_count();
-        if count == 0 {
-            button.set_label(&t("Filter"));
-            button.remove_css_class("accent");
-        } else {
-            button.set_label(&t("Filter ({})").replace("{}", &count.to_string()));
-            button.add_css_class("accent");
+        let filter = self.filter();
+        if filter.is_active() {
+            banner.set_title(&glib::markup_escape_text(&filter_summary(&filter)));
         }
+        banner.set_revealed(filter.is_active());
+    }
+
+    /// Wonach die Liste gerade gruppiert ist; Suchergebnisse sind es nicht.
+    fn grouped_by(&self) -> Option<SortMode> {
+        SearchQuery::parse(&self.search_term.borrow())
+            .is_empty()
+            .then(|| self.sort_mode())
+    }
+
+    /// Nach Mitternacht stimmen „Heute" und „Morgen" nicht mehr.
+    fn refresh_after_midnight(&self) {
+        let shown = self.row_context.borrow().as_ref().map(|context| context.today);
+        if shown.is_some_and(|day| day != Local::now().date_naive()) {
+            self.repopulate_store();
+        }
+    }
+
+    /// Statt einer leeren Fläche sagen, warum nichts zu sehen ist.
+    fn update_empty_page(&self, is_empty: bool, searching: bool) {
+        let (Some(stack), Some(page)) =
+            (self.list_stack.borrow().clone(), self.empty_page.borrow().clone())
+        else {
+            return;
+        };
+        if is_empty {
+            let (icon, title, hint) = if searching {
+                ("system-search-symbolic", t("No results"), t("Try a different search term."))
+            } else if self.filter().is_active() {
+                ("view-sort-descending-symbolic", t("No tasks match the filter."), String::new())
+            } else if self.cached_items.borrow().is_empty() {
+                ("list-add-symbolic", t("No tasks yet"), t("Press Ctrl+N to add your first task."))
+            } else {
+                ("object-select-symbolic", t("All done"), t("There are no open tasks."))
+            };
+            page.set_icon_name(Some(icon));
+            page.set_title(&title);
+            page.set_description(Some(&hint));
+        }
+        stack.set_visible_child_name(if is_empty { "empty" } else { "list" });
     }
 
     /// Projects and places of the open tasks, in their most used casing,
@@ -4703,16 +4646,17 @@ impl AppState {
             items.into_iter().partition(|todo| todo.myday == Some(today));
 
         if planned.is_empty() {
-            out.push(ListEntry::Header(t("Nothing planned yet — add tasks for today.")));
+            out.push(ListEntry::hint(t("Nothing planned yet — add tasks for today.")));
         } else {
             // Flache Liste ohne Themen-Header: aktive oben, erledigte darunter.
             let (active, done): (Vec<TodoItem>, Vec<TodoItem>) =
                 planned.into_iter().partition(|todo| !todo.done);
+            out.push(ListEntry::section(t("Planned for today"), active.len()));
             for item in active {
                 out.push(ListEntry::Item(item));
             }
             if !done.is_empty() {
-                out.push(ListEntry::Header(t("Completed")));
+                out.push(ListEntry::section(t("Completed"), done.len()));
                 for item in done {
                     out.push(ListEntry::Item(item));
                 }
@@ -4723,7 +4667,7 @@ impl AppState {
         let (suggestions, other_open) = split_picker_candidates(rest, today, &filter);
 
         if suggestions.is_empty() && other_open.is_empty() {
-            out.push(ListEntry::Header(if filter.is_active() {
+            out.push(ListEntry::hint(if filter.is_active() {
                 t("No tasks match the filter.")
             } else {
                 t("No open tasks left to plan.")
@@ -4737,18 +4681,24 @@ impl AppState {
             if items.is_empty() {
                 return;
             }
-            out.push(ListEntry::Header(title));
+            out.push(ListEntry::section(title, items.len()));
             if mode != SortMode::Date {
                 sort_items(&mut items, mode);
             }
             let mut last_group: Option<String> = None;
             for item in items {
-                if let Some(label) =
-                    self.group_label(mode, &item, &canon_projects, &canon_contexts)
-                    && last_group.as_ref() != Some(&label) {
-                        out.push(ListEntry::Header(label.clone()));
+                if mode != SortMode::Date {
+                    let label =
+                        self.group_label(mode, &item, today, &canon_projects, &canon_contexts);
+                    if last_group.as_ref() != Some(&label) {
+                        out.push(ListEntry::Header(ListHeader {
+                            label: label.clone(),
+                            count: None,
+                            sub: true,
+                        }));
                         last_group = Some(label);
                     }
+                }
                 out.push(ListEntry::PickerItem(item));
             }
         };
@@ -4796,20 +4746,24 @@ impl AppState {
             } else {
                 let mode = *self.sort_mode.borrow();
                 let (canon_projects, canon_contexts) = self.canonical_tag_maps();
-                let mut last_group: Option<String> = None;
-                for item in items.into_iter().filter(|todo| {
+                items.retain(|todo| {
                     (include_done || !todo.done) && filter.matches(todo, today)
-                }) {
-                    if let Some(label) =
-                        self.group_label(mode, &item, &canon_projects, &canon_contexts)
-                        && last_group.as_ref() != Some(&label) {
-                            out.push(ListEntry::Header(label.clone()));
-                            last_group = Some(label);
-                        }
-                    out.push(ListEntry::Item(item));
+                });
+                if mode == SortMode::Date {
+                    // Nach Horizont statt nach bloßem Datum: Aufgaben ohne
+                    // Datum stehen am Ende, erledigte ganz unten.
+                    items.sort_by_key(|todo| (todo.done, Horizon::of(todo.due, today)));
                 }
-                if out.is_empty() && filter.is_active() {
-                    out.push(ListEntry::Header(t("No tasks match the filter.")));
+                let labels: Vec<String> = items
+                    .iter()
+                    .map(|item| self.group_label(mode, item, today, &canon_projects, &canon_contexts))
+                    .collect();
+                for (i, item) in items.into_iter().enumerate() {
+                    if i == 0 || labels[i - 1] != labels[i] {
+                        let count = labels[i..].iter().take_while(|l| **l == labels[i]).count();
+                        out.push(ListEntry::section(labels[i].clone(), count));
+                    }
+                    out.push(ListEntry::Item(item));
                 }
             }
         } else {
@@ -4823,7 +4777,7 @@ impl AppState {
             }).cloned().collect();
 
             if !current_list_results.is_empty() {
-                out.push(ListEntry::Header(t("Search results in current list")));
+                out.push(ListEntry::section(t("Search results in current list"), current_list_results.len()));
                 for item in current_list_results.clone() {
                     out.push(ListEntry::Item(item));
                 }
@@ -4839,7 +4793,7 @@ impl AppState {
             }).collect();
 
             if !open_results_filtered.is_empty() {
-                out.push(ListEntry::Header(t("Search results in all open To-dos")));
+                out.push(ListEntry::section(t("Search results in all open To-dos"), open_results_filtered.len()));
                 for item in open_results_filtered {
                     out.push(ListEntry::Item(item));
                 }
@@ -4852,7 +4806,7 @@ impl AppState {
             }).cloned().collect();
 
             if !secondary_results.is_empty() {
-                out.push(ListEntry::Header(t("Also found in project, place or note")));
+                out.push(ListEntry::section(t("Also found in project, place or note"), secondary_results.len()));
                 for item in secondary_results {
                     out.push(ListEntry::Item(item));
                 }
@@ -4872,12 +4826,14 @@ impl AppState {
             done_results.sort_by_key(|(secondary, _)| *secondary);
 
             if !done_results.is_empty() {
-                out.push(ListEntry::Header(t("Search results in completed To-dos")));
+                out.push(ListEntry::section(t("Search results in completed To-dos"), done_results.len()));
                 for (_, item) in done_results {
                     out.push(ListEntry::Item(item));
                 }
             }
         }
+
+        self.update_empty_page(out.is_empty(), !query.is_empty());
 
         let anchors = self
             .list_view
@@ -5020,12 +4976,16 @@ impl AppState {
             selected: self.selected_markers.borrow().clone(),
             compact: self.compact.get(),
             myday: self.myday_view(),
+            grouped_by: self.grouped_by(),
+            today: Local::now().date_naive(),
         };
         let previous = self.row_context.replace(Some(context.clone()));
         let full_rebuild = previous.as_ref().is_none_or(|prev| {
             prev.selection_mode != context.selection_mode
                 || prev.compact != context.compact
                 || prev.myday != context.myday
+                || prev.grouped_by != context.grouped_by
+                || prev.today != context.today
         });
 
         // Marker, deren Hervorhebung oder Auswahl sich geändert hat: deren
@@ -5399,51 +5359,50 @@ impl AppState {
         };
         let selected = !self.selected_markers.borrow().contains(marker.as_str());
         self.toggle_selection_marker(&marker, selected);
-        self.store.splice(position, 1, &[todo_obj]);
+        // Ein neues Objekt: dasselbe wieder einzusetzen bindet die Zeile nicht neu.
+        let entry = todo_obj.borrow::<ListEntry>().clone();
+        self.store.splice(position, 1, &[BoxedAnyObject::new(entry)]);
     }
 
-    /// Löschen per Entf-Taste: respektiert die „Ohne Rückfrage löschen"-
-    /// Einstellung und zeigt sonst denselben Bestätigungsdialog wie der
-    /// Bearbeiten-Dialog; danach Undo-Toast.
+    /// Löschen aus Liste und Bearbeiten-Dialog: respektiert die „Ohne Rückfrage
+    /// löschen"-Einstellung, danach Undo-Toast.
     fn request_delete(self: &Rc<Self>, todo: &TodoItem) {
-        let perform_delete = Rc::new({
-            let state = Rc::clone(self);
-            let todo = todo.clone();
-            move || {
-                state.submit(data::PendingOp::Delete {
-                    keys: vec![todo.key.clone()],
-                });
-                state.show_undo_toast(&t("Deleted: {}").replace("{}", &todo.title));
-            }
-        });
+        self.request_delete_then(todo, || {});
+    }
 
-        if self.skip_delete_confirmation() {
-            perform_delete();
-            return;
-        }
+    /// Wie `request_delete`; `deleted` läuft nur, wenn wirklich gelöscht wurde.
+    fn request_delete_then(self: &Rc<Self>, todo: &TodoItem, deleted: impl FnOnce() + 'static) {
+        let state = Rc::clone(self);
+        let item = todo.clone();
+        let perform_delete = move || {
+            state.submit(data::PendingOp::Delete {
+                keys: vec![item.key.clone()],
+            });
+            state.show_undo_toast(&t("Deleted: {}").replace("{}", &item.title));
+            deleted();
+        };
 
-        let Some(parent) = self.window.upgrade() else {
+        self.confirm_delete(&t("Delete this entry?"), &todo.title, perform_delete);
+    }
+
+    /// Rückfrage vor dem Löschen, sofern sie nicht abgeschaltet ist.
+    fn confirm_delete(&self, title: &str, detail: &str, perform_delete: impl FnOnce() + 'static) {
+        let parent = self.window.upgrade().filter(|_| !self.skip_delete_confirmation());
+        let Some(parent) = parent else {
             perform_delete();
             return;
         };
 
-        let confirm_dialog = AlertDialog::builder().modal(true).build();
-        confirm_dialog.set_message(&t("Delete this entry?"));
-        confirm_dialog.set_detail(&t("This cannot be undone."));
-        confirm_dialog.set_buttons(&[&t("Delete"), &t("Cancel")]);
-        confirm_dialog.set_default_button(1);
-        confirm_dialog.set_cancel_button(1);
-
-        let perform_delete_cb = perform_delete.clone();
-        confirm_dialog.choose(
-            Some(&parent),
-            Option::<&gio::Cancellable>::None,
-            move |result| {
-                if let Ok(0) = result {
-                    perform_delete_cb();
-                }
-            },
-        );
+        let dialog = adw::AlertDialog::new(Some(title), Some(detail));
+        dialog.add_responses(&[("cancel", &t("Cancel")), ("delete", &t("Delete"))]);
+        dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        dialog.choose(&parent, gio::Cancellable::NONE, move |response| {
+            if response == "delete" {
+                perform_delete();
+            }
+        });
     }
 
     /// Die zuletzt angelegte Aufgabe mit diesem Titel als neue offene
@@ -5499,10 +5458,6 @@ impl AppState {
         if let Some(revealer) = self.selection_bar.borrow().as_ref() {
             revealer.set_reveal_child(active);
         }
-        if let Some(toggle) = self.selection_toggle.borrow().as_ref()
-            && toggle.is_active() != active {
-                toggle.set_active(active);
-            }
         self.update_selection_count();
         self.repopulate_store();
     }
@@ -5522,64 +5477,10 @@ impl AppState {
                 window.remove_css_class("compact");
             }
         }
-        self.refresh_row_compact_state();
+        self.update_selection_count();
         // Bereits gebundene Zeilen neu aufbauen: der Modus kann sich ändern,
         // bevor die ersten Zeilen gebunden wurden (Start bei schmalem Fenster).
         self.repopulate_store();
-    }
-
-    /// Sichtbarkeiten der Zeilen-Buttons an den Kompaktmodus anpassen.
-    /// Nötig, weil die Zeilen beim Umschalten bereits gebunden sind.
-    fn refresh_row_compact_state(&self) {
-        let Some(list_view) = self.list_view.borrow().as_ref().cloned() else {
-            return;
-        };
-        let compact = self.compact.get();
-        let selection_mode = self.selection_mode.get();
-        let children = list_view.observe_children();
-        for i in 0..children.n_items() {
-            let Some(child) = children.item(i) else {
-                continue;
-            };
-            let Ok(list_item) = child.downcast::<gtk::ListItem>() else {
-                continue;
-            };
-            for button_key in [
-                "todo-myday-btn",
-                "todo-today-btn",
-                "todo-button",
-                "todo-weekend-btn",
-                "todo-sometimes-btn",
-            ] {
-                if let Some(btn_ref_ptr) = unsafe {
-                    list_item.data::<glib::WeakRef<gtk::Button>>(button_key)
-                }
-                    && let Some(btn) = unsafe { btn_ref_ptr.as_ref() }.upgrade() {
-                        btn.set_visible(!selection_mode && !compact);
-                    }
-            }
-            if let Some(menu_ref_ptr) = unsafe {
-                list_item.data::<glib::WeakRef<gtk::MenuButton>>("todo-menu-btn")
-            }
-                && let Some(menu_widget) = unsafe { menu_ref_ptr.as_ref() }.upgrade() {
-                    menu_widget.set_visible(!selection_mode && compact);
-                    if compact {
-                        menu_widget.add_css_class("compact-touch");
-                    } else {
-                        menu_widget.remove_css_class("compact-touch");
-                    }
-                }
-            if let Some(check_ref_ptr) = unsafe {
-                list_item.data::<glib::WeakRef<gtk::CheckButton>>("todo-check")
-            }
-                && let Some(check_widget) = unsafe { check_ref_ptr.as_ref() }.upgrade() {
-                    if compact {
-                        check_widget.add_css_class("compact-touch");
-                    } else {
-                        check_widget.remove_css_class("compact-touch");
-                    }
-                }
-        }
     }
 
     fn toggle_selection_marker(self: &Rc<Self>, marker: &str, selected: bool) {
@@ -5597,7 +5498,12 @@ impl AppState {
     fn update_selection_count(&self) {
         if let Some(label) = self.selection_count_label.borrow().as_ref() {
             let count = self.selected_markers.borrow().len();
-            label.set_text(&t("{} selected").replace("{}", &count.to_string()));
+            // Neben den fünf Knöpfen ist auf 360 px kein Platz für mehr als die Zahl.
+            label.set_text(&if self.compact.get() {
+                count.to_string()
+            } else {
+                t("{} selected").replace("{}", &count.to_string())
+            });
         }
     }
 
@@ -5669,47 +5575,17 @@ impl AppState {
             return;
         }
 
-        let perform_delete = Rc::new({
-            let state = Rc::clone(self);
-            move || {
-                state.submit_bulk_action(
-                    data::PendingOp::Delete { keys: keys.clone() },
-                    keys.len(),
-                    &t("{} items deleted"),
-                );
-            }
-        });
-
-        if self.skip_delete_confirmation() {
-            perform_delete();
-            return;
-        }
-
-        let Some(parent) = self.window.upgrade() else {
-            perform_delete();
-            return;
+        let count = keys.len();
+        let state = Rc::clone(self);
+        let perform_delete = move || {
+            state.submit_bulk_action(
+                data::PendingOp::Delete { keys },
+                count,
+                &t("{} items deleted"),
+            );
         };
-
-        let count = self.selected_markers.borrow().len();
-        let confirm_dialog = AlertDialog::builder().modal(true).build();
-        confirm_dialog.set_message(
-            &t("Delete {} items?").replace("{}", &count.to_string()),
-        );
-        confirm_dialog.set_detail(&t("This cannot be undone."));
-        confirm_dialog.set_buttons(&[&t("Delete"), &t("Cancel")]);
-        confirm_dialog.set_default_button(1);
-        confirm_dialog.set_cancel_button(1);
-
-        let perform_delete_cb = perform_delete.clone();
-        confirm_dialog.choose(
-            Some(&parent),
-            Option::<&gio::Cancellable>::None,
-            move |result| {
-                if let Ok(0) = result {
-                    perform_delete_cb();
-                }
-            },
-        );
+        let title = t("Delete {} items?").replace("{}", &count.to_string());
+        self.confirm_delete(&title, "", perform_delete);
     }
 
     fn bulk_assign(self: &Rc<Self>) {
@@ -5810,31 +5686,30 @@ impl AppState {
             return;
         };
 
-        let dialog = adw::Window::builder()
+        let dialog = adw::Dialog::builder()
             .title(t("Edit task"))
-            .transient_for(&parent)
-            .modal(true)
-            .default_width(420)
+            .content_width(480)
             .build();
-        dialog.set_destroy_with_parent(true);
 
-        let key_controller = gtk::EventControllerKey::new();
-        let dialog_clone = dialog.clone();
-        key_controller.connect_key_pressed(move |_, keyval, _, _| {
-            if keyval == gdk::Key::Escape {
-                dialog_clone.close();
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
-        dialog.add_controller(key_controller);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 18);
+        content.set_margin_top(6);
+        content.set_margin_bottom(18);
+        content.set_margin_start(18);
+        content.set_margin_end(18);
 
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        content.set_margin_top(16);
-        content.set_margin_bottom(16);
-        content.set_margin_start(20);
-        content.set_margin_end(20);
+        // Beschriftung über dem Feld, auch für Screenreader verknüpft.
+        let field = |label: String, widget: &gtk::Widget, input: &gtk::Widget| {
+            let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
+            let caption = gtk::Label::builder()
+                .label(label)
+                .xalign(0.0)
+                .css_classes(["caption-heading", "dim-label"])
+                .mnemonic_widget(input)
+                .build();
+            row.append(&caption);
+            row.append(widget);
+            row
+        };
 
         let title_entry = gtk::Entry::builder().text(&todo.title).hexpand(true).build();
         title_entry.set_activates_default(true);
@@ -5844,10 +5719,7 @@ impl AppState {
                 Rc::new(move || provider_state.collect_existing_titles());
             attach_title_autocomplete(&title_entry, title_provider);
         }
-        let title_row = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        title_row.append(&gtk::Label::builder().label(t("Title")).xalign(0.0).build());
-        title_row.append(&title_entry);
-        content.append(&title_row);
+        content.append(&field(t("Title"), title_entry.upcast_ref(), title_entry.upcast_ref()));
 
         // Collect existing tags for suggestions
         let (known_projects, known_contexts) = self.collect_existing_tags();
@@ -5861,10 +5733,16 @@ impl AppState {
             String::new()
         };
         let (project_entry, project_input_box) = create_suggestion_entry(&projects_display, &known_projects, "+");
-        let project_row = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        project_row.append(&gtk::Label::builder().label(t("Project (+)")).xalign(0.0).build());
-        project_row.append(&project_input_box);
-        content.append(&project_row);
+        let tags_row = gtk::Box::new(
+            if self.compact.get() { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal },
+            12,
+        );
+        tags_row.set_homogeneous(!self.compact.get());
+        tags_row.append(&field(
+            t("Project (+)"),
+            project_input_box.upcast_ref(),
+            project_entry.upcast_ref(),
+        ));
 
         let contexts_display = if !todo.contexts.is_empty() {
             todo.contexts.iter()
@@ -5875,10 +5753,12 @@ impl AppState {
             String::new()
         };
         let (context_entry, context_input_box) = create_suggestion_entry(&contexts_display, &known_contexts, "@");
-        let context_row = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        context_row.append(&gtk::Label::builder().label(t("Location (@)")).xalign(0.0).build());
-        context_row.append(&context_input_box);
-        content.append(&context_row);
+        tags_row.append(&field(
+            t("Location (@)"),
+            context_input_box.upcast_ref(),
+            context_entry.upcast_ref(),
+        ));
+        content.append(&tags_row);
 
         let note_buffer = gtk::TextBuffer::builder()
             .text(todo.note.as_deref().unwrap_or(""))
@@ -5889,41 +5769,91 @@ impl AppState {
             .hexpand(true)
             .accepts_tab(false)
             .build();
-        note_view.set_top_margin(4);
-        note_view.set_bottom_margin(4);
+        note_view.set_top_margin(9);
+        note_view.set_bottom_margin(9);
+        note_view.set_left_margin(9);
+        note_view.set_right_margin(9);
 
-        // The note takes all extra height when the dialog is enlarged, so the
-        // buttons stay at the bottom instead of floating mid-window (issue #13).
         let note_scrolled = gtk::ScrolledWindow::builder()
             .child(&note_view)
             .min_content_height(96)
             .hexpand(true)
-            .vexpand(true)
+            .css_classes(["card", "note-field"])
+            .overflow(gtk::Overflow::Hidden)
             .build();
 
-        let note_row = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        note_row.set_vexpand(true);
-        note_row.append(&gtk::Label::builder().label(t("Note")).xalign(0.0).build());
-        note_row.append(&note_scrolled);
-        content.append(&note_row);
+        let due_entry = gtk::Entry::builder()
+            .placeholder_text(t("No date"))
+            .activates_default(true)
+            .hexpand(true)
+            .secondary_icon_tooltip_text(t("Remove due date"))
+            .build();
+        due_entry.connect_icon_release(|entry, _| entry.set_text(""));
+        let calendar = gtk::Calendar::new();
+        let calendar_popover = gtk::Popover::builder().child(&calendar).build();
+        let calendar_btn = gtk::MenuButton::builder()
+            .icon_name("x-office-calendar-symbolic")
+            .tooltip_text(t("Choose date"))
+            .popover(&calendar_popover)
+            .build();
+        set_a11y_label(&calendar_btn, &t("Choose date"));
+        calendar_popover.connect_show(clone!(#[weak] calendar, #[weak] due_entry, move |_| {
+            let day = due_view::parse_due_input(&due_entry.text())
+                .map(|due| due.date())
+                .filter(|day| day.year() != 9999)
+                .unwrap_or_else(|| Local::now().date_naive());
+            if let Ok(day) =
+                glib::DateTime::from_local(day.year(), day.month() as i32, day.day() as i32, 0, 0, 0.0)
+            {
+                calendar.select_day(&day);
+            }
+        }));
+        // Die Uhrzeit im Feld bleibt beim Wechsel des Tages stehen.
+        calendar.connect_day_selected(clone!(#[weak] due_entry, #[weak] calendar_popover, move |calendar| {
+            // Auch `select_day` beim Öffnen meldet sich hier.
+            if !calendar_popover.is_mapped() {
+                return;
+            }
+            let day = calendar.date();
+            let time = due_view::parse_due_input(&due_entry.text())
+                .map_or(DEFAULT_DUE_TIME, |due| due.time());
+            if let Some(day) =
+                NaiveDate::from_ymd_opt(day.year(), day.month() as u32, day.day_of_month() as u32)
+            {
+                due_entry.set_text(&due_view::due_input_text(day.and_time(time)));
+            }
+        }));
+        let due_input_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        due_input_box.add_css_class("linked");
+        due_input_box.append(&due_entry);
+        due_input_box.append(&calendar_btn);
+        let due_row = field(t("Due date"), due_input_box.upcast_ref(), due_entry.upcast_ref());
 
-        let due_entry = gtk::Entry::new();
-        due_entry.set_placeholder_text(Some("YYYY-MM-DDTHH:MM"));
+        // Sagt in Worten, was im Feld steht — und ob es verstanden wurde.
+        let due_hint = gtk::Label::builder().xalign(0.0).css_classes(["caption"]).build();
+        let describe_due = clone!(#[weak] due_hint, move |entry: &gtk::Entry| {
+            let text = entry.text();
+            let due = due_view::parse_due_input(&text);
+            let invalid = due.is_none() && !text.trim().is_empty();
+            entry.set_secondary_icon_name((!text.is_empty()).then_some("edit-clear-symbolic"));
+            set_css_class(entry, "error", invalid);
+            set_css_class(&due_hint, "error", invalid);
+            set_css_class(&due_hint, "dim-label", !invalid);
+            due_hint.set_visible(!text.trim().is_empty());
+            due_hint.set_text(&match due {
+                Some(due) => due_view::due_label(due, Local::now().date_naive()),
+                None => t("Expected: YYYY-MM-DD or YYYY-MM-DD HH:MM"),
+            });
+        });
         if let Some(due) = todo.due {
-            let due_string = due.format("%Y-%m-%dT%H:%M").to_string();
-            due_entry.set_text(&due_string);
+            due_entry.set_text(&due_view::due_input_text(due));
         }
-        let due_row = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        due_row.append(&gtk::Label::builder().label(t("Due date")).xalign(0.0).build());
-        due_entry.set_activates_default(true);
-        due_entry.set_hexpand(true);
-        due_row.append(&due_entry);
-        let quick_dates = gtk::FlowBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .max_children_per_line(5)
-            .min_children_per_line(1)
-            .row_spacing(6)
-            .column_spacing(6)
+        describe_due(&due_entry);
+        due_entry.connect_changed(describe_due);
+        due_row.append(&due_hint);
+        let quick_dates = adw::WrapBox::builder()
+            .child_spacing(6)
+            .line_spacing(6)
             .build();
         for (target, label) in [
             (data::DueTarget::Today, t("Today")),
@@ -5933,13 +5863,12 @@ impl AppState {
             (data::DueTarget::Sometime, t("Sometimes")),
         ] {
             let btn = gtk::Button::with_label(&label);
-            btn.add_css_class("flat");
+            btn.add_css_class("pill-small");
             let entry = due_entry.clone();
             btn.connect_clicked(move |_| {
-                let current =
-                    NaiveDateTime::parse_from_str(entry.text().as_str(), "%Y-%m-%dT%H:%M").ok();
+                let current = due_view::parse_due_input(&entry.text());
                 let due = data::due_for_target(data::resolve_target(target, current), current);
-                entry.set_text(&due.format("%Y-%m-%dT%H:%M").to_string());
+                entry.set_text(&due_view::due_input_text(due));
             });
             quick_dates.append(&btn);
         }
@@ -5947,62 +5876,78 @@ impl AppState {
         content.append(&due_row);
 
         let recurrence_values = ["", "daily", "weekly", "monthly"];
-        let recurrence_row = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        recurrence_row.append(&gtk::Label::builder().label(t("Recurrence")).xalign(0.0).build());
         let recurrence_list = gtk::StringList::new(&[]);
         recurrence_list.append(&t("None"));
         recurrence_list.append(&t("Daily"));
         recurrence_list.append(&t("Weekly"));
         recurrence_list.append(&t("Monthly"));
-        let recurrence_dropdown = gtk::DropDown::new(Some(recurrence_list.clone()), None::<&gtk::Expression>);
+        let recurrence_dropdown = adw::ComboRow::builder()
+            .title(t("Recurrence"))
+            .model(&recurrence_list)
+            .build();
         let rec_index = todo
             .recurrence
             .as_deref()
             .and_then(|r| recurrence_values.iter().position(|v| v == &r))
             .unwrap_or(0) as u32;
         recurrence_dropdown.set_selected(rec_index);
-        recurrence_row.append(&recurrence_dropdown);
-        content.append(&recurrence_row);
+        let done_check = adw::SwitchRow::builder()
+            .title(t("Done"))
+            .active(todo.done)
+            .build();
+        let options = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        options.append(&recurrence_dropdown);
+        options.append(&done_check);
+        content.append(&options);
 
-        let done_check = gtk::CheckButton::with_label(&t("Done"));
-        done_check.set_active(todo.done);
-        content.append(&done_check);
+        content.append(&field(t("Note"), note_scrolled.upcast_ref(), note_view.upcast_ref()));
 
         let comment_entry = gtk::Entry::new();
         comment_entry.set_activates_default(true);
-        let comment_row = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        comment_row.append(&gtk::Label::builder().label(t("Comment")).xalign(0.0).build());
-        comment_row.append(&comment_entry);
+        let comment_row = field(t("Comment"), comment_entry.upcast_ref(), comment_entry.upcast_ref());
         comment_row.set_visible(false);
         content.append(&comment_row);
 
-        // Auf schmalen Bildschirmen (Issue #12) umbrechen die Buttons,
-        // statt aus dem Dialog zu laufen.
-        let buttons = gtk::FlowBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .max_children_per_line(4)
-            .min_children_per_line(1)
-            .row_spacing(6)
-            .column_spacing(6)
-            .halign(gtk::Align::End)
-            .build();
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let cancel_btn = gtk::Button::with_label(&t("Cancel"));
         let delete_btn = gtk::Button::builder()
-            .icon_name("user-trash-symbolic")
-            .tooltip_text(t("Delete"))
+            .label(t("Delete"))
             .css_classes(["destructive-action"])
             .build();
-        set_a11y_label(&delete_btn, &t("Delete"));
-        let close_with_comment_btn = gtk::Button::with_label(&t("Close with comment"));
+        let close_with_comment_btn = gtk::Button::builder()
+            .label(t("Close with comment"))
+            .halign(gtk::Align::Start)
+            .hexpand(true)
+            .build();
         let save_btn = gtk::Button::with_label(&t("Save"));
         save_btn.add_css_class("suggested-action");
-        dialog.set_default_widget(Some(&save_btn));
-        buttons.append(&cancel_btn);
-        buttons.append(&delete_btn);
         buttons.append(&close_with_comment_btn);
-        buttons.append(&save_btn);
+        buttons.append(&delete_btn);
         content.append(&buttons);
-        dialog.set_content(Some(&content));
+
+        // Abbrechen und Speichern in der Kopfzeile bleiben erreichbar, auch
+        // wenn der Inhalt auf kleinen Bildschirmen scrollt (Issue #12).
+        let dialog_header = adw::HeaderBar::builder()
+            .show_start_title_buttons(false)
+            .show_end_title_buttons(false)
+            .build();
+        dialog_header.pack_start(&cancel_btn);
+        dialog_header.pack_end(&save_btn);
+        let dialog_scrolled = gtk::ScrolledWindow::builder()
+            .child(&content)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .build();
+        let dialog_view = adw::ToolbarView::new();
+        dialog_view.add_top_bar(&dialog_header);
+        dialog_view.set_content(Some(&dialog_scrolled));
+        dialog.set_child(Some(&dialog_view));
+        dialog.set_default_widget(Some(&save_btn));
+        dialog.set_focus(Some(&title_entry));
+        title_entry.connect_changed(|entry| set_css_class(entry, "error", false));
 
         // Let Ctrl+Enter inside the multiline note field trigger saving.
         let save_btn_for_note = save_btn.clone();
@@ -6027,46 +5972,10 @@ impl AppState {
         let state_delete = self.clone();
         let todo_delete = todo.clone();
         delete_btn.connect_clicked(move |_| {
-            let perform_delete = Rc::new({
-                let state_delete = state_delete.clone();
-                let todo_delete = todo_delete.clone();
-                let dialog_delete = dialog_delete.clone();
-                move || {
-                    state_delete.submit(data::PendingOp::Delete {
-                        keys: vec![todo_delete.key.clone()],
-                    });
-                    dialog_delete.close();
-                }
+            let dialog = dialog_delete.clone();
+            state_delete.request_delete_then(&todo_delete, move || {
+                dialog.close();
             });
-
-            if state_delete.skip_delete_confirmation() {
-                perform_delete();
-                return;
-            }
-
-            if let Some(parent) = state_delete.window.upgrade() {
-                let confirm_dialog = AlertDialog::builder()
-                    .modal(true)
-                    .build();
-                confirm_dialog.set_message(&t("Delete this entry?"));
-                confirm_dialog.set_detail(&t("This cannot be undone."));
-                confirm_dialog.set_buttons(&[&t("Delete"), &t("Cancel")]);
-                confirm_dialog.set_default_button(1);
-                confirm_dialog.set_cancel_button(1);
-
-                let perform_delete_cb = perform_delete.clone();
-                confirm_dialog.choose(
-                    Some(&parent),
-                    Option::<&gio::Cancellable>::None,
-                    move |result| {
-                        if let Ok(0) = result {
-                            perform_delete_cb();
-                        }
-                    },
-                );
-            } else {
-                perform_delete();
-            }
         });
 
         let dialog_save = dialog.clone();
@@ -6084,7 +5993,8 @@ impl AppState {
         save_btn.connect_clicked(move |_| {
             let mut title_text = title_entry_save.text().trim().to_string();
             if title_text.is_empty() {
-                state_for_save.show_error(&t("Title must not be empty"));
+                title_entry_save.add_css_class("error");
+                title_entry_save.grab_focus();
                 return;
             }
 
@@ -6103,16 +6013,12 @@ impl AppState {
             let due_value = if due_text.is_empty() {
                 None
             } else {
-                match NaiveDateTime::parse_from_str(&due_text, "%Y-%m-%dT%H:%M") {
-                    Ok(dt) => Some(dt),
-                    Err(_) => match NaiveDate::parse_from_str(&due_text, "%Y-%m-%d") {
-                        Ok(date) => Some(NaiveDateTime::new(date, DEFAULT_DUE_TIME)),
-                        Err(_) => {
-                            state_for_save.show_error(&t("Invalid date. Expected YYYY-MM-DD"));
-                            return;
-                        }
-                    },
+                let parsed = due_view::parse_due_input(&due_text);
+                if parsed.is_none() {
+                    due_entry_save.grab_focus();
+                    return;
                 }
+                parsed
             };
 
             let rec_values = ["", "daily", "weekly", "monthly"];
@@ -6155,7 +6061,7 @@ impl AppState {
             close_btn_ref.set_sensitive(false);
         });
 
-        dialog.present();
+        dialog.present(Some(&parent));
     }
 
     fn sort_items(&self, items: &mut [TodoItem]) {
@@ -6184,29 +6090,24 @@ impl AppState {
         &self,
         mode: SortMode,
         item: &TodoItem,
+        today: NaiveDate,
         canon_projects: &HashMap<String, String>,
         canon_contexts: &HashMap<String, String>,
-    ) -> Option<String> {
+    ) -> String {
+        let first_tag = |tags: &[String], canon: &HashMap<String, String>| {
+            tags.first()
+                .filter(|s| !s.is_empty())
+                .map(|s| canonicalize_token(canon, s))
+        };
         match mode {
-            SortMode::Topic => Some(t("Topic: {}").replace(
-                "{}",
-                &item
-                    .projects
-                    .first()
-                    .filter(|s| !s.is_empty())
-                    .map(|s| canonicalize_token(canon_projects, s))
-                    .unwrap_or_else(|| t("No project")),
-            )),
-            SortMode::Location => Some(t("Location: {}").replace(
-                "{}",
-                &item
-                    .contexts
-                    .first()
-                    .filter(|s| !s.is_empty())
-                    .map(|s| canonicalize_token(canon_contexts, s))
-                    .unwrap_or_else(|| t("No location")),
-            )),
-            SortMode::Date => None,
+            SortMode::Topic => {
+                first_tag(&item.projects, canon_projects).unwrap_or_else(|| t("No project"))
+            }
+            SortMode::Location => {
+                first_tag(&item.contexts, canon_contexts).unwrap_or_else(|| t("No location"))
+            }
+            SortMode::Date if item.done => t("Completed"),
+            SortMode::Date => Horizon::of(item.due, today).label(),
         }
     }
 
@@ -6397,7 +6298,22 @@ fn due_range_label(range: DueRange) -> String {
     }
 }
 
-/// Inhalt des Filter-Popovers: Fälligkeitszeitraum, Projekte, Orte (als
+/// Der aktive Filter in einer Zeile, für das Banner.
+fn filter_summary(filter: &TodoFilter) -> String {
+    let tag = |sigil: &str, name: &String, none: String| {
+        if name == NO_TAG { none } else { format!("{sigil}{name}") }
+    };
+    let mut parts = Vec::new();
+    if filter.due != DueRange::Any {
+        parts.push(due_range_label(filter.due));
+    }
+    parts.extend(filter.projects.iter().map(|p| tag("+", p, t("No project"))));
+    parts.extend(filter.contexts.iter().map(|c| tag("@", c, t("No location"))));
+    parts.join(" · ")
+}
+
+/// Inhalt des Popovers „Sortieren und filtern": Sortierung, erledigte
+/// Aufgaben, Fälligkeitszeitraum, Projekte, Orte (als
 /// Häkchenlisten, mehrere wählbar). Jede
 /// Änderung wirkt sofort auf die Liste und wird in den Einstellungen gemerkt.
 fn build_filter_panel(state: &Rc<AppState>) -> gtk::Widget {
@@ -6417,6 +6333,27 @@ fn build_filter_panel(state: &Rc<AppState>) -> gtk::Widget {
         label.add_css_class("heading");
         label
     };
+
+    let sort_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    sort_box.append(&heading(t("Sort by:")));
+    let sort_toggle = adw::ToggleGroup::builder().homogeneous(true).build();
+    for label in [t("Topic"), t("Location"), t("Date")] {
+        sort_toggle.add(adw::Toggle::builder().label(label).build());
+    }
+    sort_toggle.set_active(state.sort_mode().to_index());
+    set_a11y_label(&sort_toggle, &t("Sort by:"));
+    sort_toggle.connect_active_notify(clone!(#[weak] state, move |toggle| {
+        state.set_sort_mode(SortMode::from_index(toggle.active()));
+    }));
+    sort_box.append(&sort_toggle);
+    let show_done = gtk::CheckButton::with_label(&t("Show completed tasks"));
+    show_done.set_active(state.show_completed());
+    show_done.connect_toggled(clone!(#[weak] state, move |check| {
+        state.set_show_completed(check.is_active());
+    }));
+    sort_box.append(&show_done);
+    panel.append(&sort_box);
+    panel.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
     // Früh angelegt, damit jede Änderung ihn (de)aktivieren kann.
     let reset = gtk::Button::with_label(&t("Reset filters"));
@@ -6606,41 +6543,23 @@ fn normalize_token(raw: &str) -> Option<String> {
     }
 }
 
-fn format_metadata(item: &TodoItem) -> String {
+/// Projekte, Orte, Wiederholung und Verweis einer Aufgabe. Was die Liste schon
+/// als Überschrift zeigt (`grouped_by`), entfällt.
+fn format_metadata(item: &TodoItem, grouped_by: Option<SortMode>) -> String {
     let mut parts = Vec::new();
 
     let first_project_norm = item.projects.first().and_then(|p| normalize_token(p));
 
-    if !item.projects.is_empty() {
-        let projects_str = item.projects.iter()
-            .map(|p| format!("+{}", p))
-            .collect::<Vec<_>>()
-            .join(" ");
-        parts.push(projects_str);
-    }
-    if !item.contexts.is_empty() {
-        let contexts_str = item.contexts.iter()
-            .filter_map(|c| {
-                let ctx_norm = normalize_token(c);
-                if ctx_norm != first_project_norm {
-                    Some(format!("@{}", c))
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        if !contexts_str.is_empty() {
-            parts.push(contexts_str);
-        }
-    }
-    if let Some(due) = item.due {
-        if due.date().year() == 9999 {
-            parts.push(t("Sometimes"));
-        } else {
-            parts.push(t("Due: {}").replace("{}", &due.format("%Y-%m-%d %H:%M").to_string()));
-        }
-    }
+    let skip_project = usize::from(grouped_by == Some(SortMode::Topic));
+    parts.extend(item.projects.iter().skip(skip_project).map(|p| format!("+{p}")));
+    let skip_context = usize::from(grouped_by == Some(SortMode::Location));
+    parts.extend(
+        item.contexts
+            .iter()
+            .skip(skip_context)
+            .filter(|c| normalize_token(c) != first_project_norm)
+            .map(|c| format!("@{c}")),
+    );
     if let Some(rule) = &item.recurrence {
         let label = match rule.as_str() {
             "daily" => t("Daily"),
@@ -6651,10 +6570,11 @@ fn format_metadata(item: &TodoItem) -> String {
         parts.push(format!("↻ {}", label));
     }
     if let Some(reference) = &item.reference {
-        parts.push(format!("↗ {}", reference));
+        let short = reference.trim_start_matches("https://").trim_start_matches("http://");
+        parts.push(format!("↗ {short}"));
     }
 
-    parts.join(" • ")
+    parts.join("  ")
 }
 
 /// Interpret a `project`/`context` value returned by the model. The prompt asks

@@ -120,6 +120,18 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.2.4-dev.17" date="2026-12-27" type="development">
+      <description>
+        <ul>
+          <li>Calmer task list: relative due dates ("Tomorrow, 10:00"), overdue tasks in red, note indicator, task counts per section, actions on hover and in a menu per task</li>
+          <li>Tidier header: switch between "All" and "My Day"; sorting and filters in one menu, with a banner naming the active filter</li>
+          <li>Sorting by date groups tasks into overdue, today, tomorrow, this week and later</li>
+          <li>Redesigned edit dialog with calendar; it adapts to small screens</li>
+          <li>Helpful messages instead of an empty list</li>
+          <li>Fixed: clicking a task in selection mode did not show it as selected; due date messages always appeared in German</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.4-dev.16" date="2026-12-27" type="development">
       <description>
         <ul>

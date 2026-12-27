@@ -35,21 +35,9 @@ msgstr "Lokal fil"
 msgid "WebDAV"
 msgstr "WebDAV"
 
-#. ehemaliger JSON-Schlüssel: reload
-msgid "Reload (Ctrl+R)"
-msgstr "Uppdatera (Ctrl+R)"
-
 #. ehemaliger JSON-Schlüssel: sort_by
 msgid "Sort by:"
 msgstr "Sortera efter:"
-
-#. ehemaliger JSON-Schlüssel: topics
-msgid "+ Topics"
-msgstr "+ Ämnen"
-
-#. ehemaliger JSON-Schlüssel: locations
-msgid "@ Locations"
-msgstr "@ Platser"
 
 #. ehemaliger JSON-Schlüssel: date
 msgid "Date"
@@ -110,10 +98,6 @@ msgstr "AI-timeout (sekunder)"
 #. ehemaliger JSON-Schlüssel: ai_timeout_desc
 msgid "Cancel AI parsing after this time."
 msgstr "Avbryter AI-analysen efter denna tid."
-
-#. ehemaliger JSON-Schlüssel: new_todo_placeholder
-msgid "New To-do…"
-msgstr "Ny uppgift…"
 
 #. ehemaliger JSON-Schlüssel: add
 msgid "Add"
@@ -367,17 +351,9 @@ msgstr "Ta bort"
 msgid "Delete this entry?"
 msgstr "Ta bort den här posten?"
 
-#. ehemaliger JSON-Schlüssel: delete_confirmation_desc
-msgid "This cannot be undone."
-msgstr "Detta kan inte ångras."
-
 #. ehemaliger JSON-Schlüssel: save
 msgid "Save"
 msgstr "Spara"
-
-#. ehemaliger JSON-Schlüssel: invalid_date_error
-msgid "Invalid date. Expected YYYY-MM-DD"
-msgstr "Ogiltigt datum. Förväntat ÅÅÅÅ-MM-DD"
 
 #. ehemaliger JSON-Schlüssel: save_task_error
 msgid "Could not save task: {}"
@@ -410,10 +386,6 @@ msgstr "Ändringar från filen har tillämpats"
 #. ehemaliger JSON-Schlüssel: update_failed
 msgid "Update failed: {}"
 msgstr "Uppdatering misslyckades: {}"
-
-#. ehemaliger JSON-Schlüssel: due_label, task_due
-msgid "Due: {}"
-msgstr "Förfaller: {}"
 
 #. ehemaliger JSON-Schlüssel: init_adw_error
 msgid "Could not initialize libadwaita"
@@ -779,10 +751,6 @@ msgstr "Ångra senaste åtgärd"
 msgid "{} task(s) overdue"
 msgstr "{} uppgift(er) försenad(e)"
 
-#. ehemaliger JSON-Schlüssel: select_mode
-msgid "Select"
-msgstr "Välj"
-
 #. ehemaliger JSON-Schlüssel: selected_count
 msgid "{} selected"
 msgstr "{} valda"
@@ -908,12 +876,6 @@ msgstr "Sparar {} ändringar från förra sessionen"
 msgid "{} changes from the last session could not be restored"
 msgstr "{} ändringar från förra sessionen kunde inte återställas"
 
-msgid "Filter"
-msgstr "Filter"
-
-msgid "Filter ({})"
-msgstr "Filter ({})"
-
 msgid "Any time"
 msgstr "När som helst"
 
@@ -967,3 +929,83 @@ msgstr "Rapportera ett problem eller föreslå en idé – på GitHub eller via 
 
 msgid "Report a problem or suggest an idea – on GitHub or by email:"
 msgstr "Rapportera ett problem eller föreslå en idé – på GitHub eller via e-post:"
+
+msgid "All"
+msgstr "Alla"
+
+msgid "View"
+msgstr "Vy"
+
+msgid "New task (Ctrl+N)"
+msgstr "Ny uppgift (Ctrl+N)"
+
+msgid "Search (Ctrl+F)"
+msgstr "Sök (Ctrl+F)"
+
+msgid "New task, e.g. Buy milk +Shopping @Supermarket"
+msgstr "Ny uppgift, t.ex. Köp mjölk +Inköp @Mataffären"
+
+msgid "Sort and filter"
+msgstr "Sortera och filtrera"
+
+msgid "Topic"
+msgstr "Ämne"
+
+msgid "Location"
+msgstr "Plats"
+
+msgid "Select tasks"
+msgstr "Välj uppgifter"
+
+msgid "Yesterday"
+msgstr "Igår"
+
+msgid "This week"
+msgstr "Den här veckan"
+
+msgid "Later"
+msgstr "Senare"
+
+msgid "Planned for today"
+msgstr "Planerat för idag"
+
+msgid "No results"
+msgstr "Inga träffar"
+
+msgid "Try a different search term."
+msgstr "Prova ett annat sökord."
+
+msgid "No tasks yet"
+msgstr "Inga uppgifter än"
+
+msgid "Press Ctrl+N to add your first task."
+msgstr "Tryck på Ctrl+N för att lägga till din första uppgift."
+
+msgid "All done"
+msgstr "Allt klart"
+
+msgid "There are no open tasks."
+msgstr "Det finns inga öppna uppgifter."
+
+msgid "Choose date"
+msgstr "Välj datum"
+
+msgid "Remove due date"
+msgstr "Ta bort förfallodatum"
+
+msgid "Expected: YYYY-MM-DD or YYYY-MM-DD HH:MM"
+msgstr "Format: ÅÅÅÅ-MM-DD eller ÅÅÅÅ-MM-DD HH:MM"
+
+#. strftime format of g_date_time_format()
+msgctxt "date format"
+msgid "%a, %b %-d"
+msgstr "%a %-d %b"
+
+#. strftime format of g_date_time_format()
+msgctxt "date format"
+msgid "%a, %b %-d, %Y"
+msgstr "%a %-d %b %Y"
+
+#. ehemaliger JSON-Schlüssel: due_label, task_due
+msgid "Due: {}"
+msgstr "Förfaller: {}"

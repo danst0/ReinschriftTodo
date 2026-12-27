@@ -1,3 +1,4 @@
+mod due_view;
 mod ui;
 
 use anyhow::{bail, Context, Result};

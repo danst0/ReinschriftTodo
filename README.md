@@ -146,7 +146,7 @@ The web app can serve your tasks to the iPhone's Reminders app. Set `CALDAV_ENAB
 
 ### Build from source
 
-Requirements: Rust toolchain, GTK4 and libadwaita development libraries (`libgtk-4-dev`, `libadwaita-1-dev` or similar), `cmake` and `clang` (for Whisper voice input), `gettext` (`msgfmt`, for translations).
+Requirements: Rust toolchain, GTK4 and libadwaita (1.7 or newer) development libraries (`libgtk-4-dev`, `libadwaita-1-dev` or similar), `cmake` and `clang` (for Whisper voice input), `gettext` (`msgfmt`, for translations).
 
 ```bash
 cargo build --workspace --release

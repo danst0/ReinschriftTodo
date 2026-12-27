@@ -53,7 +53,8 @@ reinschrift/
 │   ├── Cargo.toml
 │   └── src/
 │       ├── main.rs         # GUI entry point
-│       └── ui.rs           # GTK4/libadwaita UI
+│       ├── ui.rs           # GTK4/libadwaita UI
+│       └── due_view.rs     # Relative due labels, date-view horizons (mirror of webapp due_view.py)
 ├── cli/                    # CLI application (reinschrift-cli)
 │   ├── Cargo.toml
 │   └── src/
@@ -214,7 +215,9 @@ Modular design with focused responsibilities:
 ### GUI App (gui/)
 
 - **main.rs**: Entry point, argument parsing (--database, --language)
-- **ui.rs**: GTK4/libadwaita UI (~7000 lines)
+- **ui.rs**: GTK4/libadwaita UI (~7000 lines); needs libadwaita ≥ 1.7
+  - Header: All/My Day toggle; sorting, completed tasks and filters share one popover, a banner names the active filter
+  - Rows: postpone buttons appear on hover/focus only, everything is also in the row menu (⋮, right-click)
   - Features: search, voice transcription (Whisper), AI task parsing
   - Preferences: WebDAV config, AI settings, display preferences
 
