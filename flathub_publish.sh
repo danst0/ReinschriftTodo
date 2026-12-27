@@ -64,7 +64,8 @@ sed -i "s/tag: v[0-9.]*$/tag: $TAG/" "$MANIFEST"
 
 # Step 5: Regenerate cargo sources
 echo "[6/7] Regenerating cargo sources..."
-python3 "$MAIN_REPO/flatpak-cargo-generator.py" \
+# uv installs what the generator declares in its inline script metadata (aiohttp, …)
+uv run --script "$MAIN_REPO/flatpak-cargo-generator.py" \
     "$MAIN_REPO/Cargo.lock" \
     -o generated-sources.json
 
