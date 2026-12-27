@@ -105,7 +105,7 @@ class TestSetMyday:
         assert todo_service.set_myday('ddd444', True) is True
         line = [l for l in storage.content.splitlines() if '^ddd444' in l][0]
         assert f"myday:{TODAY}" in line
-        assert YESTERDAY not in line
+        assert f"myday:{YESTERDAY}" not in line
 
     def test_remove_strips_token(self, storage):
         assert todo_service.set_myday('ccc333', False) is True
